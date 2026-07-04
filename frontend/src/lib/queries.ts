@@ -152,6 +152,34 @@ export function useEditLog() {
   });
 }
 
+export function useDelay() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { session_date: string; today: string }) =>
+      api.post<TodayResponse>("/api/sessions/delay", vars),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["today"] });
+      qc.invalidateQueries({ queryKey: ["day"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
+      qc.invalidateQueries({ queryKey: ["adherence"] });
+    },
+  });
+}
+
+export function useUndelay() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (delayId: string) =>
+      api.delete<TodayResponse>(`/api/sessions/delay/${delayId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["today"] });
+      qc.invalidateQueries({ queryKey: ["day"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
+      qc.invalidateQueries({ queryKey: ["adherence"] });
+    },
+  });
+}
+
 export function useAcknowledgeRoutine() {
   const qc = useQueryClient();
   return useMutation({

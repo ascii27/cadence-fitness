@@ -12,6 +12,8 @@ const pastDay: TodayResponse = {
   relativity: "past",
   readiness_answered: false,
   streak: 3,
+  can_delay: false,
+  delay: null,
   session: {
     day_of_week: "thursday",
     session_type: "run",

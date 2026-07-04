@@ -53,3 +53,28 @@ def test_milestone_hit():
     assert streaks.milestone_hit(30) == 30
     assert streaks.milestone_hit(6) is None
     assert streaks.milestone_hit(8) is None
+
+
+def test_delayed_source_excused_and_moved_onto_rest_counts():
+    # Thu (planned) delayed -> excused; moved to Fri which we treat as extra planned.
+    # Fri completed. Thu must be skipped (no break); Fri must count.
+    planned = {"thursday"}
+    statuses = {"2026-07-03": "completed"}  # Friday done
+    today = date(2026, 7, 3)  # Friday
+    s = streaks.compute_current_streak(
+        planned, statuses, today,
+        excused={"2026-07-02"}, extra_planned={"2026-07-03"},
+    )
+    assert s == 1
+
+
+def test_excused_source_keeps_prior_streak_alive():
+    # Wed done, Thu delayed(excused) + moved to Fri(extra) done -> streak 2.
+    planned = {"wednesday", "thursday"}
+    statuses = {"2026-07-01": "completed", "2026-07-03": "completed"}  # Wed, Fri
+    today = date(2026, 7, 3)  # Friday
+    s = streaks.compute_current_streak(
+        planned, statuses, today,
+        excused={"2026-07-02"}, extra_planned={"2026-07-03"},
+    )
+    assert s == 2

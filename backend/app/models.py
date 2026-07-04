@@ -68,6 +68,23 @@ class SessionLog(Base):
     routine_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class SessionDelay(Base):
+    __tablename__ = "session_delays"
+
+    delay_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    from_date: Mapped[str] = mapped_column(String, nullable=False, index=True)  # YYYY-MM-DD
+    to_date: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    # Snapshot of the moved session (for payloads/history); live display re-derives.
+    session_type: Mapped[str] = mapped_column(String, nullable=False)
+    label: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Snapshot of what the target day lost.
+    negated_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    negated_label: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    routine_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class OutboxEvent(Base):
     __tablename__ = "outbox_events"
 

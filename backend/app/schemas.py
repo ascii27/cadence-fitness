@@ -118,6 +118,18 @@ class SessionLogOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DelayInfoOut(BaseModel):
+    delay_id: str
+    direction: Literal["away", "incoming"]
+    from_date: str
+    to_date: str
+
+
+class DelayIn(BaseModel):
+    session_date: str
+    today: Optional[str] = None  # client local date; defaults to server date
+
+
 class TodayOut(BaseModel):
     session_date: str
     session: DerivedSession
@@ -125,6 +137,8 @@ class TodayOut(BaseModel):
     readiness_answered: bool = False
     streak: int = 0
     relativity: Literal["past", "today", "future"] = "today"
+    can_delay: bool = False
+    delay: Optional[DelayInfoOut] = None
 
 
 class ReadinessIn(BaseModel):

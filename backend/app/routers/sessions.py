@@ -9,6 +9,8 @@ from ..auth import require_user
 from ..db import get_db
 from ..models import SessionLog, utcnow
 from ..schemas import (
+    DelayInfoOut,
+    DelayIn,
     LogCreateIn,
     LogPatchIn,
     LogSaveResult,
@@ -16,7 +18,7 @@ from ..schemas import (
     SessionLogOut,
     TodayOut,
 )
-from ..services import outbox, streaks
+from ..services import delays, outbox, streaks
 from ..services.derive import (
     day_of_week_for,
     derive_session,
@@ -42,6 +44,8 @@ def _current_streak(db: Session, today=None) -> int:
         streaks.planned_days(routine),
         streaks.status_by_date(logs),
         today or today_date(),
+        excused=delays.excused_dates(db),
+        extra_planned=delays.extra_planned_dates(db),
     )
 
 
@@ -53,14 +57,12 @@ def _build_day(db: Session, d, today=None) -> TodayOut:
     on /today, since the server (UTC) and the browser can disagree near midnight.
     """
     date_str = d.isoformat()
-    dow = day_of_week_for(d)
     routine = get_current_routine(db)
     existing = _find_log_for_date(db, date_str)
     readiness = existing.readiness if existing else None
-    session = derive_session(routine, dow, readiness)
-    log_out = None
-    if existing and existing.status is not None:
-        log_out = SessionLogOut.model_validate(existing)
+    session, delay_info = delays.resolve_day(db, d, routine, readiness)
+    has_log = existing is not None and existing.status is not None
+    log_out = SessionLogOut.model_validate(existing) if has_log else None
 
     today = today or today_date()
     relativity = "today" if d == today else ("past" if d < today else "future")
@@ -71,6 +73,8 @@ def _build_day(db: Session, d, today=None) -> TodayOut:
         readiness_answered=readiness is not None,
         streak=_current_streak(db, today),
         relativity=relativity,
+        can_delay=delays.can_delay(db, d, today=today, has_log=has_log, routine=routine),
+        delay=DelayInfoOut(**vars(delay_info)) if delay_info else None,
     )
 
 
@@ -103,6 +107,46 @@ async def day(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date (expected YYYY-MM-DD)")
     return _build_day(db, d)
+
+
+@router.post("/delay", response_model=TodayOut)
+async def delay_session(
+    body: DelayIn,
+    _: str = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> TodayOut:
+    try:
+        d = _parse(body.session_date)
+        today = _parse(body.today) if body.today else today_date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date (expected YYYY-MM-DD)")
+    routine = get_current_routine(db)
+    existing = _find_log_for_date(db, body.session_date)
+    has_log = existing is not None and existing.status is not None
+    readiness = existing.readiness if existing else None
+    try:
+        delay = delays.create_delay(db, d, routine, readiness, today=today, has_log=has_log)
+    except delays.DelayNotAllowed as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    outbox.enqueue(db, "session_delayed", outbox.session_delayed_payload(delay))
+    db.commit()
+    return _build_day(db, d, today=today)
+
+
+@router.delete("/delay/{delay_id}", response_model=TodayOut)
+async def undo_delay(
+    delay_id: str,
+    _: str = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> TodayOut:
+    try:
+        delay = delays.revert_delay(db, delay_id)
+    except delays.DelayNotFound:
+        raise HTTPException(status_code=404, detail="Delay not found")
+    from_d = _parse(delay.from_date)
+    outbox.enqueue(db, "session_delay_reverted", outbox.session_delay_reverted_payload(delay))
+    db.commit()
+    return _build_day(db, from_d)
 
 
 @router.post("/readiness", response_model=TodayOut)

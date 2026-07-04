@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import { useLogWorkout, useEditLog } from "./queries";
+import { useLogWorkout, useEditLog, useDelay, useUndelay } from "./queries";
 
 function wrapper(qc: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
@@ -45,5 +45,31 @@ describe("mutations invalidate the per-day cache", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(qc.getQueryState(["day", "2026-07-02"])?.isInvalidated).toBe(true);
+  });
+
+  it("useDelay invalidates today, the target day, and adherence", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["day", "2026-07-03"], { session_date: "2026-07-03" });
+    qc.setQueryData(["adherence"], {});
+
+    const { result } = renderHook(() => useDelay(), { wrapper: wrapper(qc) });
+    result.current.mutate({ session_date: "2026-07-02", today: "2026-07-02" });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["day", "2026-07-03"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["adherence"])?.isInvalidated).toBe(true);
+  });
+
+  it("useUndelay invalidates today, the day cache, and adherence", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["day", "2026-07-02"], { session_date: "2026-07-02" });
+    qc.setQueryData(["adherence"], {});
+
+    const { result } = renderHook(() => useUndelay(), { wrapper: wrapper(qc) });
+    result.current.mutate("delay-abc");
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["day", "2026-07-02"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["adherence"])?.isInvalidated).toBe(true);
   });
 });
