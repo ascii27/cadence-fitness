@@ -15,6 +15,7 @@ from .config import get_settings
 from .db import SessionLocal, create_all
 from .routers import adherence, exercises, goals, health, routines, sessions, state
 from .services import outbox
+from .services.repair import repair_log_sessions
 from .services.seed import ensure_seed
 
 # Built SPA lives here in production (frontend `npm run build` output copied in).
@@ -27,6 +28,13 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         ensure_seed(db)
+        # Self-heal logs whose type/label were corrupted by the old
+        # past-logging bug. Idempotent: a no-op once everything is correct.
+        fixed = repair_log_sessions(db)
+        if fixed:
+            import logging
+
+            logging.getLogger("uvicorn").info("Repaired %d corrupted session log(s)", fixed)
     finally:
         db.close()
 
