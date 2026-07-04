@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAdherence, useHistory } from "../lib/queries";
 import type { SessionLog, SessionType } from "../lib/types";
-import { STATUS_COLOR, titleCase, shortDate, weekdayLong, withinEditWindow } from "../lib/format";
+import { STATUS_COLOR, titleCase, shortDate, weekdayLong } from "../lib/format";
 import CalendarHeatmap from "../components/CalendarHeatmap";
 import TypeBadge from "../components/TypeBadge";
 import Skeleton from "../components/Skeleton";
@@ -104,9 +104,7 @@ export default function HistoryPage() {
                 {selectedLog.rating != null && <span className="tnum text-amber">{"★".repeat(selectedLog.rating)}</span>}
               </div>
               {selectedLog.notes && <p className="text-sm text-muted">"{selectedLog.notes}"</p>}
-              {withinEditWindow(selectedLog.logged_at) && (
-                <Link to={`/log?date=${selected}`} className="eyebrow inline-block text-ember">Edit (within 24h)</Link>
-              )}
+              <Link to={`/log?date=${selected}`} className="eyebrow inline-block text-ember">Edit</Link>
             </div>
           ) : (
             <div className="mt-4">
