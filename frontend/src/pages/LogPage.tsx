@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useToday, useLogWorkout } from "../lib/queries";
-import type { Status } from "../lib/types";
+import { useDay, useLogWorkout } from "../lib/queries";
+import type { Status, TodayResponse } from "../lib/types";
 import { STATUS_COLOR, titleCase, shortDate, todayISO } from "../lib/format";
 import StarRating from "../components/StarRating";
 import Stepper from "../components/Stepper";
@@ -12,32 +12,41 @@ const STATUSES: Status[] = ["completed", "partial", "missed"];
 export default function LogPage() {
   const [params] = useSearchParams();
   const dateParam = params.get("date");
-  const today = useToday();
+  const targetDate = dateParam ?? todayISO();
+  const day = useDay(targetDate, todayISO());
+
+  if (day.isLoading || !day.data) {
+    return <Skeleton className="h-96 w-full" />;
+  }
+
+  // Remount (and thus re-seed form state from the log) when the day changes.
+  return <LogForm key={targetDate} data={day.data} targetDate={targetDate} />;
+}
+
+function LogForm({ data, targetDate }: { data: TodayResponse; targetDate: string }) {
   const logMutation = useLogWorkout();
 
-  const session = today.data?.session;
+  const session = data.session;
+  const existing = data.log;
+  const isPast = data.relativity === "past";
   const isAmrap = session?.modality === "amrap" || session?.session_type === "strength";
   const plannedDuration = session?.duration_minutes ?? 30;
 
-  const [status, setStatus] = useState<Status>("completed");
-  const [duration, setDuration] = useState<number>(plannedDuration);
-  const [touchedDuration, setTouchedDuration] = useState(false);
-  const [rounds, setRounds] = useState(0);
-  const [rating, setRating] = useState<number | null>(null);
-  const [notes, setNotes] = useState("");
+  // Seed from the existing log when editing a day that was already logged.
+  const [status, setStatus] = useState<Status>(
+    (existing?.status as Status | null) ?? "completed",
+  );
+  const [duration, setDuration] = useState<number>(existing?.duration_minutes ?? plannedDuration);
+  const [touchedDuration, setTouchedDuration] = useState(existing?.duration_minutes != null);
+  const [rounds, setRounds] = useState(existing?.rounds_completed ?? 0);
+  const [rating, setRating] = useState<number | null>(existing?.rating ?? null);
+  const [notes, setNotes] = useState(existing?.notes ?? "");
 
-  // Sync the default duration once today's plan loads (unless user edited it).
+  // Sync the default duration to the plan (unless user edited it).
   const effectiveDuration = useMemo(() => {
     if (touchedDuration) return duration;
     return status === "missed" ? 0 : plannedDuration;
   }, [touchedDuration, duration, status, plannedDuration]);
-
-  if (today.isLoading) {
-    return <Skeleton className="h-96 w-full" />;
-  }
-
-  const targetDate = dateParam ?? today.data?.session_date ?? todayISO();
-  const isPast = !!dateParam && dateParam !== today.data?.session_date;
 
   function submit() {
     logMutation.mutate({

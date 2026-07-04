@@ -23,6 +23,7 @@ export function useOfflineSync() {
       const result = await queue.flush(sendQueued);
       if (result.sent > 0) {
         qc.invalidateQueries({ queryKey: ["today"] });
+        qc.invalidateQueries({ queryKey: ["day"] });
         qc.invalidateQueries({ queryKey: ["history"] });
         qc.invalidateQueries({ queryKey: ["adherence"] });
       }

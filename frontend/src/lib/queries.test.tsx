@@ -1,0 +1,49 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { createElement } from "react";
+import { useLogWorkout, useEditLog } from "./queries";
+
+function wrapper(qc: QueryClient) {
+  return ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: qc }, children);
+}
+
+function okJson(data: unknown) {
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(data),
+  } as Response);
+}
+
+describe("mutations invalidate the per-day cache", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(() => okJson({ log: {}, streak: 1, milestone_hit: null })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("useLogWorkout invalidates the edited day's ['day', date] cache", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // Seed a past day in cache, as a user who has navigated to Thursday would have.
+    qc.setQueryData(["day", "2026-07-02"], { session_date: "2026-07-02" });
+
+    const { result } = renderHook(() => useLogWorkout(), { wrapper: wrapper(qc) });
+    result.current.mutate({ status: "completed", session_date: "2026-07-02" } as never);
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["day", "2026-07-02"])?.isInvalidated).toBe(true);
+  });
+
+  it("useEditLog invalidates the ['day', ...] cache", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["day", "2026-07-02"], { session_date: "2026-07-02" });
+
+    const { result } = renderHook(() => useEditLog(), { wrapper: wrapper(qc) });
+    result.current.mutate({ logId: "abc", body: { notes: "edited" } });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["day", "2026-07-02"])?.isInvalidated).toBe(true);
+  });
+});

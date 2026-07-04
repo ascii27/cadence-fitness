@@ -1,8 +1,6 @@
 """Session endpoints: today derivation, readiness, logging, history."""
 from __future__ import annotations
 
-from datetime import timedelta
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,8 +26,6 @@ from ..services.derive import (
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
-EDIT_WINDOW = timedelta(hours=24)
-
 
 def _find_log_for_date(db: Session, session_date: str) -> SessionLog | None:
     return db.execute(
@@ -39,18 +35,23 @@ def _find_log_for_date(db: Session, session_date: str) -> SessionLog | None:
     ).scalars().first()
 
 
-def _current_streak(db: Session) -> int:
+def _current_streak(db: Session, today=None) -> int:
     routine = get_current_routine(db)
     logs = db.execute(select(SessionLog)).scalars().all()
     return streaks.compute_current_streak(
         streaks.planned_days(routine),
         streaks.status_by_date(logs),
-        today_date(),
+        today or today_date(),
     )
 
 
-def _build_day(db: Session, d) -> TodayOut:
-    """Derive the session for an arbitrary date, with its log if one exists."""
+def _build_day(db: Session, d, today=None) -> TodayOut:
+    """Derive the session for a date, with its log if one exists.
+
+    `today` anchors past/today/future relativity and the streak grace day. It
+    defaults to the server's date but is overridden by the client's local date
+    on /today, since the server (UTC) and the browser can disagree near midnight.
+    """
     date_str = d.isoformat()
     dow = day_of_week_for(d)
     routine = get_current_routine(db)
@@ -61,21 +62,34 @@ def _build_day(db: Session, d) -> TodayOut:
     if existing and existing.status is not None:
         log_out = SessionLogOut.model_validate(existing)
 
-    today = today_date()
+    today = today or today_date()
     relativity = "today" if d == today else ("past" if d < today else "future")
     return TodayOut(
         session_date=date_str,
         session=session,
         log=log_out,
         readiness_answered=readiness is not None,
-        streak=_current_streak(db),
+        streak=_current_streak(db, today),
         relativity=relativity,
     )
 
 
 @router.get("/today", response_model=TodayOut)
-async def today(_: str = Depends(require_user), db: Session = Depends(get_db)) -> TodayOut:
-    return _build_day(db, today_date())
+async def today(
+    _: str = Depends(require_user),
+    db: Session = Depends(get_db),
+    date: str | None = Query(default=None),
+) -> TodayOut:
+    # The browser passes its local date; the server clock (UTC) may be on a
+    # different calendar day near midnight. Honor the client's day as "today".
+    if date is None:
+        d = today_date()
+    else:
+        try:
+            d = _parse(date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date (expected YYYY-MM-DD)")
+    return _build_day(db, d, today=d)
 
 
 @router.get("/day/{date_str}", response_model=TodayOut)
@@ -190,8 +204,7 @@ async def patch_log(
     logentry = db.get(SessionLog, log_id)
     if logentry is None:
         raise HTTPException(status_code=404, detail="Log not found")
-    if utcnow() - logentry.logged_at > EDIT_WINDOW:
-        raise HTTPException(status_code=409, detail="Edit window (24h) has passed")
+    # Past entries are always editable — there is no time-based edit window.
     data = body.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(logentry, key, value)
