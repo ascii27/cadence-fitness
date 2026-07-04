@@ -58,8 +58,3 @@ export function relativeDayWord(iso: string): string {
   if (diff === -1) return "Yesterday";
   return weekdayLong(iso);
 }
-
-export function withinEditWindow(loggedAt: string): boolean {
-  const ts = new Date(loggedAt.endsWith("Z") ? loggedAt : loggedAt + "Z").getTime();
-  return Date.now() - ts <= 24 * 60 * 60 * 1000;
-}
