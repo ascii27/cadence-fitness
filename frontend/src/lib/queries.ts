@@ -5,6 +5,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { api, UnauthorizedError } from "./api";
+import { todayISO } from "./format";
 import * as queue from "./offlineQueue";
 import type {
   Adherence,
@@ -39,7 +40,12 @@ export function useMe(): UseQueryResult<Me | null> {
 }
 
 export function useToday() {
-  return useQuery({ queryKey: ["today"], queryFn: () => api.get<TodayResponse>("/api/sessions/today") });
+  // Pass the browser's local date: the server clock (UTC) may be on a different
+  // calendar day near midnight, which would otherwise yield the wrong session.
+  return useQuery({
+    queryKey: ["today"],
+    queryFn: () => api.get<TodayResponse>(`/api/sessions/today?date=${todayISO()}`),
+  });
 }
 
 export function useDay(dateIso: string, todayIso: string) {
@@ -48,7 +54,9 @@ export function useDay(dateIso: string, todayIso: string) {
   return useQuery({
     queryKey: isToday ? ["today"] : ["day", dateIso],
     queryFn: () =>
-      api.get<TodayResponse>(isToday ? "/api/sessions/today" : `/api/sessions/day/${dateIso}`),
+      api.get<TodayResponse>(
+        isToday ? `/api/sessions/today?date=${todayIso}` : `/api/sessions/day/${dateIso}`,
+      ),
   });
 }
 
@@ -91,7 +99,8 @@ export function useReadiness() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (readiness: Readiness) =>
-      api.post<TodayResponse>("/api/sessions/readiness", { readiness }),
+      // Anchor to the browser's local day, not the server's (UTC) clock.
+      api.post<TodayResponse>("/api/sessions/readiness", { readiness, session_date: todayISO() }),
     onSuccess: (data) => {
       qc.setQueryData(["today"], data);
     },
@@ -114,6 +123,7 @@ export function useLogWorkout() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["today"] });
+      qc.invalidateQueries({ queryKey: ["day"] });
       qc.invalidateQueries({ queryKey: ["history"] });
       qc.invalidateQueries({ queryKey: ["adherence"] });
     },
@@ -137,6 +147,7 @@ export function useEditLog() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["history"] });
       qc.invalidateQueries({ queryKey: ["today"] });
+      qc.invalidateQueries({ queryKey: ["day"] });
     },
   });
 }

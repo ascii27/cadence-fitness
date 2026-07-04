@@ -53,21 +53,23 @@ def test_patch_within_window(auth_client):
     assert r.json()["rating"] == 5
 
 
-def test_patch_outside_window_rejected(auth_client):
+def test_patch_old_entry_still_allowed(auth_client):
+    """Past entries are always editable — no time-based edit window."""
     created = auth_client.post(
         "/api/sessions/log", json={"status": "completed", "duration_minutes": 20}
     ).json()
     log_id = created["log"]["log_id"]
-    # Age the log past 24h.
+    # Age the log well past any former 24h window.
     db = SessionLocal()
     try:
         row = db.get(SessionLog, log_id)
-        row.logged_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        row.logged_at = datetime.now(timezone.utc) - timedelta(days=90)
         db.commit()
     finally:
         db.close()
     r = auth_client.patch(f"/api/sessions/{log_id}", json={"rating": 1})
-    assert r.status_code == 409
+    assert r.status_code == 200
+    assert r.json()["rating"] == 1
 
 
 def test_milestone_enqueued_at_seven(auth_client, monkeypatch):
