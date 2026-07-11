@@ -72,6 +72,8 @@ adherence signal and the most frequent event.
     "rating": 4,
     "readiness": "great",
     "swap_reason": null,
+    "day_context": "normal",
+    "variant": "primary",
     "routine_version": 1,
     "health_metrics": { "avg_hr_bpm": null, "max_hr_bpm": null, "active_energy_kcal": null, "hrv_ms": null }
   }
@@ -90,7 +92,9 @@ adherence signal and the most frequent event.
 | `rounds_completed` | int\|null | AMRAP rounds for strength sessions — a **load/progress** signal |
 | `rating` | int\|null (1–5) | subjective session quality (RPE-ish, higher = felt better) |
 | `readiness` | `great`\|`tired`\|`joint_pain`\|null | pre-workout self-report. **`joint_pain` is the key risk signal** |
-| `swap_reason` | `joint_pain`\|`tired`\|null | why the session was swapped, if it was |
+| `swap_reason` | `joint_pain`\|`office_day`\|`tired`\|null | why the session was swapped, if it was |
+| `day_context` | `normal`\|`office_day` | the user's day context. `office_day` = a disrupted/commute day where a minimum-viable **fallback** was offered |
+| `variant` | `primary`\|`fallback`\|`swapped`\|null | which session was actually done: the planned one, the office-day fallback, or a joint-pain mobility swap. A `fallback` completion is stored as `status="partial"` — **constrained adherence, not a miss** |
 | `routine_version` | int\|null | which routine version was active — tells Eva if its last change has "taken" |
 | `health_metrics` | object | **null in Phase 1**; populated in Phase 2 (HealthKit: HR, energy, HRV) |
 

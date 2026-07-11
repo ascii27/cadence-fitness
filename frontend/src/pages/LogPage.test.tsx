@@ -14,6 +14,7 @@ const pastDay: TodayResponse = {
   streak: 3,
   can_delay: false,
   delay: null,
+  day_context: "normal",
   session: {
     day_of_week: "thursday",
     session_type: "run",
@@ -45,6 +46,34 @@ const pastDay: TodayResponse = {
     notes: "legs felt heavy",
     source: "manual",
     health_metrics: {},
+    routine_version: 1,
+    day_context: "normal",
+    variant: "primary",
+  },
+};
+
+const officeDay: TodayResponse = {
+  session_date: "2026-07-06",
+  relativity: "today",
+  readiness_answered: false,
+  streak: 0,
+  can_delay: false,
+  delay: null,
+  day_context: "office_day",
+  log: null,
+  session: {
+    day_of_week: "monday",
+    session_type: "mobility",
+    label: "Desk Reset",
+    modality: "continuous",
+    duration_minutes: 10,
+    exercises: [],
+    hr_zone: null,
+    hr_cap_bpm: null,
+    progression_rule: null,
+    is_rest: false,
+    swapped: true,
+    swap_reason: "office_day",
     routine_version: 1,
   },
 };
@@ -93,5 +122,26 @@ describe("LogPage editing a past entry", () => {
 
     // The past day's own label must be shown (not today's plan).
     expect(screen.getByText("Thursday Long Run")).toBeInTheDocument();
+  });
+});
+
+describe("LogPage on an office-day fallback", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(officeDay) } as Response)),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the office-day note (fallback counts as a partial)", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/log"]}>
+          <LogPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/counts as a partial/i)).toBeInTheDocument();
   });
 });

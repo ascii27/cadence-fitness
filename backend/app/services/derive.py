@@ -32,31 +32,49 @@ def _day_from_routine(routine: Routine, day_of_week: str) -> dict | None:
     return None
 
 
+def _swap_session(day_of_week: str, block: dict, reason: str, version: int | None) -> DerivedSession:
+    """Build a swapped DerivedSession from a fallback/mobility block dict."""
+    return DerivedSession(
+        day_of_week=day_of_week,
+        session_type=block["session_type"],
+        label=block["label"],
+        modality=block.get("modality"),
+        duration_minutes=block.get("duration_minutes"),
+        exercises=[Exercise(**e) for e in block.get("exercises", [])],
+        is_rest=False,
+        swapped=True,
+        swap_reason=reason,
+        routine_version=version,
+    )
+
+
 def derive_session(
     routine: Routine | None,
     day_of_week: str,
     readiness: str | None = None,
+    day_context: str | None = None,
 ) -> DerivedSession:
-    """Build the session for a given weekday, applying a mobility swap on joint pain."""
+    """Build the session for a given weekday.
+
+    Priority: joint_pain (mobility) > office-day fallback > planned session.
+    An office day swaps a real workout for that day's `fallback_session`, or the
+    universal mobility block when the day defines none. Rest days are unaffected.
+    """
     version = routine.version if routine else None
 
     # Joint pain → substitute a mobility block regardless of the planned session.
     if readiness == "joint_pain":
-        return DerivedSession(
-            day_of_week=day_of_week,
-            session_type=MOBILITY_SWAP["session_type"],
-            label=MOBILITY_SWAP["label"],
-            modality=MOBILITY_SWAP["modality"],
-            duration_minutes=MOBILITY_SWAP["duration_minutes"],
-            exercises=[Exercise(**e) for e in MOBILITY_SWAP["exercises"]],
-            is_rest=False,
-            swapped=True,
-            swap_reason="joint_pain",
-            routine_version=version,
-        )
+        return _swap_session(day_of_week, MOBILITY_SWAP, "joint_pain", version)
 
     day = _day_from_routine(routine, day_of_week) if routine else None
-    if day is None or day.get("session_type") == "rest":
+    is_rest = day is None or day.get("session_type") == "rest"
+
+    # Office day → minimum-viable fallback for a real workout (joint_pain wins above).
+    if day_context == "office_day" and not is_rest:
+        block = day.get("fallback_session") or MOBILITY_SWAP
+        return _swap_session(day_of_week, block, "office_day", version)
+
+    if is_rest:
         return DerivedSession(
             day_of_week=day_of_week,
             session_type="rest",

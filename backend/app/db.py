@@ -31,6 +31,31 @@ def create_all() -> None:
     Base.metadata.create_all(bind=engine)
 
 
+# Columns added after the initial deploy. `create_all` creates missing tables
+# but never alters existing ones, so an already-deployed SQLite DB needs these
+# added by hand. Idempotent and safe to run on every startup.
+_ADDED_COLUMNS = {
+    "session_logs": {
+        "day_context": "VARCHAR DEFAULT 'normal'",
+        "variant": "VARCHAR",
+    },
+}
+
+
+def ensure_columns(eng=None) -> None:
+    from sqlalchemy import text
+
+    eng = eng or engine
+    if eng.dialect.name != "sqlite":  # only SQLite has no migration framework here
+        return
+    with eng.begin() as conn:
+        for table, cols in _ADDED_COLUMNS.items():
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+            for name, ddl in cols.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
 def get_db() -> Iterator[Session]:
     db = SessionLocal()
     try:

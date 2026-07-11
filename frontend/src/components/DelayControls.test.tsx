@@ -13,6 +13,7 @@ const base: TodayResponse = {
   relativity: "future",
   can_delay: false,
   delay: null,
+  day_context: "normal",
 };
 
 function renderWith(data: TodayResponse) {

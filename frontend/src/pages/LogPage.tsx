@@ -29,12 +29,14 @@ function LogForm({ data, targetDate }: { data: TodayResponse; targetDate: string
   const session = data.session;
   const existing = data.log;
   const isPast = data.relativity === "past";
+  const isFallback = session?.swap_reason === "office_day";
   const isAmrap = session?.modality === "amrap" || session?.session_type === "strength";
   const plannedDuration = session?.duration_minutes ?? 30;
 
   // Seed from the existing log when editing a day that was already logged.
+  // A fresh office-day fallback defaults to Partial (it counts as a partial).
   const [status, setStatus] = useState<Status>(
-    (existing?.status as Status | null) ?? "completed",
+    (existing?.status as Status | null) ?? (isFallback ? "partial" : "completed"),
   );
   const [duration, setDuration] = useState<number>(existing?.duration_minutes ?? plannedDuration);
   const [touchedDuration, setTouchedDuration] = useState(existing?.duration_minutes != null);
@@ -106,6 +108,12 @@ function LogForm({ data, targetDate }: { data: TodayResponse; targetDate: string
           {shortDate(targetDate)}
         </span>
       </div>
+
+      {isFallback && (
+        <p className="rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-sky">
+          ↷ Office-day fallback — a completed fallback counts as a partial.
+        </p>
+      )}
 
       {/* Status */}
       <div>
