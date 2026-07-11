@@ -33,7 +33,7 @@ Every event is one Jester item of a **single type: `cadence_event`**. The specif
 
 ```json
 {
-  "event_type": "workout_logged | milestone | routine_reverted | session_delayed | session_delay_reverted",
+  "event_type": "workout_logged | milestone | routine_reverted | session_delayed | session_delay_reverted | health_logged",
   "occurred_at": "2026-06-28T17:22:00.123456",
   "data": { /* kind-specific */ }
 }
@@ -220,6 +220,47 @@ once-per-occurrence allowance is freed.
 
 **How Eva should act:** cancel any inference drawn from the matching `session_delayed` (`delay_id`);
 the original plan is restored.
+
+### 4.6 `health_logged` — the user recorded daily vitals
+
+**Fires:** every time the user saves the daily health form (weight, blood pressure, and/or sleep).
+Independent of workouts — fires on rest days too. All metric fields are optional, so a given event
+may carry only some of them (e.g. a weigh-in with `sleep_minutes: null`).
+
+**Dedupe / upsert key:** `data.entry_date` (one entry per calendar day; later `occurred_at` wins —
+the user can re-save a day's vitals).
+
+```json
+{
+  "event_type": "health_logged",
+  "occurred_at": "2026-07-11T07:30:00.123456",
+  "data": {
+    "entry_date": "2026-07-11",
+    "weight_kg": 80.9,
+    "systolic": 118,
+    "diastolic": 76,
+    "pulse": 58,
+    "sleep_minutes": 445,
+    "sleep_quality": 4,
+    "source": "manual"
+  }
+}
+```
+
+| field | type | how Eva should read it |
+|---|---|---|
+| `entry_date` | `YYYY-MM-DD` | the day these vitals are for; dedupe/upsert key |
+| `weight_kg` | float \| null | body weight in kilograms |
+| `systolic` / `diastolic` | int \| null | blood pressure (mmHg) |
+| `pulse` | int \| null | resting pulse (bpm), if recorded on the BP cuff |
+| `sleep_minutes` | int \| null | total sleep length in minutes (UI enters h+m) |
+| `sleep_quality` | int \| null (1–5) | subjective sleep quality, higher = better |
+| `source` | string | `manual` (Phase 2 may add `healthkit`) |
+
+**How Eva should act:** treat as **recovery / readiness context**, not adherence. Poor or short sleep
+(`sleep_minutes` low, `sleep_quality` low) alongside `readiness == "tired"` supports easing load;
+weight and blood-pressure **trends** (not single readings) inform longer-term goal tuning. Any single
+metric may be absent — never assume a full set.
 
 ---
 

@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import { useLogWorkout, useEditLog, useDelay, useUndelay, useDayContext } from "./queries";
+import { useLogWorkout, useEditLog, useDelay, useUndelay, useDayContext, useSaveVitals } from "./queries";
 
 function wrapper(qc: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
@@ -82,5 +82,18 @@ describe("mutations invalidate the per-day cache", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(qc.getQueryState(["day", "2026-07-06"])?.isInvalidated).toBe(true);
+  });
+
+  it("useSaveVitals invalidates the saved day and the recent list", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["vitals", "2026-07-11"], { entry_date: "2026-07-11" });
+    qc.setQueryData(["vitals-recent"], []);
+
+    const { result } = renderHook(() => useSaveVitals(), { wrapper: wrapper(qc) });
+    result.current.mutate({ date: "2026-07-11", body: { weight_kg: 80.5 } });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["vitals", "2026-07-11"])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["vitals-recent"])?.isInvalidated).toBe(true);
   });
 });

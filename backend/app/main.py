@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import auth
 from .config import get_settings
 from .db import SessionLocal, create_all, ensure_columns
-from .routers import adherence, exercises, goals, health, routines, sessions, state
+from .routers import adherence, exercises, goals, health, routines, sessions, state, vitals
 from .services import outbox
 from .services.repair import repair_log_sessions
 from .services.seed import ensure_seed
@@ -74,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(adherence.router)
     app.include_router(state.router)
     app.include_router(exercises.router)
+    app.include_router(vitals.router)
 
     _mount_spa(app)
     return app

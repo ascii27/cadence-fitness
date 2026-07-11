@@ -1,16 +1,17 @@
 import { openDB, type IDBPDatabase } from "idb";
-import type { LogCreate } from "./types";
+import type { HealthEntryInput, LogCreate } from "./types";
 
 const DB_NAME = "cadence";
 const STORE = "log_outbox";
 
 export interface QueuedLog {
   client_id: string;
-  kind: "create" | "patch";
+  kind: "create" | "patch" | "vitals";
   created_at: number;
   seq: number; // monotonic tiebreaker for same-millisecond enqueues
-  payload: LogCreate | Record<string, unknown>;
+  payload: LogCreate | HealthEntryInput | Record<string, unknown>;
   log_id?: string; // for patch
+  date?: string; // for vitals (YYYY-MM-DD)
 }
 
 let _seq = 0;

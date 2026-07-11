@@ -152,3 +152,28 @@ export interface LogSaveResult {
   streak: number;
   milestone_hit: number | null;
 }
+
+// ---- Vitals (daily health entries) ----
+export interface HealthEntry {
+  entry_date: string;
+  weight_kg: number | null;
+  systolic: number | null;
+  diastolic: number | null;
+  pulse: number | null;
+  sleep_minutes: number | null;
+  sleep_quality: number | null;
+  notes: string | null;
+  source: string;
+  updated_at: string;
+}
+
+/** PUT body — all fields optional; only sent fields are written. */
+export interface HealthEntryInput {
+  weight_kg?: number | null;
+  systolic?: number | null;
+  diastolic?: number | null;
+  pulse?: number | null;
+  sleep_minutes?: number | null;
+  sleep_quality?: number | null;
+  notes?: string | null;
+}

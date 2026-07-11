@@ -6,12 +6,14 @@ import OfflineIndicator from "./components/OfflineIndicator";
 import TodayPage from "./pages/TodayPage";
 import LogPage from "./pages/LogPage";
 import HistoryPage from "./pages/HistoryPage";
+import HealthPage from "./pages/HealthPage";
 import GoalsPage from "./pages/GoalsPage";
 import ExercisesPage from "./pages/ExercisesPage";
 import SettingsPage from "./pages/SettingsPage";
 
 const NAV = [
   { to: "/", label: "Today", end: true },
+  { to: "/health", label: "Health", end: false },
   { to: "/history", label: "History", end: false },
   { to: "/goals", label: "Goals", end: false },
 ];
@@ -54,6 +56,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TodayPage />} />
           <Route path="/log" element={<LogPage />} />
+          <Route path="/health" element={<HealthPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/goals" element={<GoalsPage />} />
           <Route path="/exercises" element={<ExercisesPage />} />

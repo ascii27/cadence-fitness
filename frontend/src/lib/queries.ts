@@ -12,6 +12,8 @@ import type {
   CatalogExercise,
   DayContext,
   Goals,
+  HealthEntry,
+  HealthEntryInput,
   LogCreate,
   LogSaveResult,
   Readiness,
@@ -194,6 +196,41 @@ export function useUndelay() {
   });
 }
 
+export function useVitals(date: string) {
+  return useQuery({
+    queryKey: ["vitals", date],
+    queryFn: () => api.get<HealthEntry | null>(`/api/vitals/${date}`),
+  });
+}
+
+export function useRecentVitals(limit = 14) {
+  return useQuery({
+    queryKey: ["vitals-recent"],
+    queryFn: () => api.get<HealthEntry[]>(`/api/vitals?limit=${limit}`),
+  });
+}
+
+export function useSaveVitals() {
+  const qc = useQueryClient();
+  return useMutation<HealthEntry | { queued: true }, Error, { date: string; body: HealthEntryInput }>({
+    mutationFn: async ({ date, body }) => {
+      try {
+        return await api.put<HealthEntry>(`/api/vitals/${date}`, body);
+      } catch (e) {
+        if (isNetworkError(e)) {
+          await queue.enqueue({ kind: "vitals", date, payload: body });
+          return { queued: true };
+        }
+        throw e;
+      }
+    },
+    onSuccess: (_data, { date }) => {
+      qc.invalidateQueries({ queryKey: ["vitals", date] });
+      qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+    },
+  });
+}
+
 export function useAcknowledgeRoutine() {
   const qc = useQueryClient();
   return useMutation({
@@ -213,10 +250,12 @@ export function useRevertRoutine() {
   });
 }
 
-/** Send one queued log item to the backend. */
+/** Send one queued item to the backend. */
 export async function sendQueued(item: queue.QueuedLog): Promise<void> {
   if (item.kind === "create") {
     await api.post("/api/sessions/log", item.payload);
+  } else if (item.kind === "vitals") {
+    await api.put(`/api/vitals/${item.date}`, item.payload);
   } else {
     await api.patch(`/api/sessions/${item.log_id}`, item.payload);
   }

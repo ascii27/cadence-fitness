@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -85,6 +85,30 @@ class SessionDelay(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     routine_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class HealthEntry(Base):
+    """One day's health vitals: weight, blood pressure, sleep. One row per date.
+
+    Separate from SessionLog because vitals are logged every day (including rest
+    days, when no session log exists). All metric fields are nullable so a day
+    with only a weigh-in is valid.
+    """
+
+    __tablename__ = "health_entries"
+
+    entry_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    entry_date: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)  # YYYY-MM-DD
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    systolic: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    diastolic: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pulse: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sleep_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)  # total; UI splits into h+m
+    sleep_quality: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1..5
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="manual")  # manual | healthkit
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class OutboxEvent(Base):
