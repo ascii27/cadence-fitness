@@ -60,6 +60,13 @@ export interface SessionLog {
 
 export type Relativity = "past" | "today" | "future";
 
+export interface DelayInfo {
+  delay_id: string;
+  direction: "away" | "incoming";
+  from_date: string;
+  to_date: string;
+}
+
 export interface TodayResponse {
   session_date: string;
   session: DerivedSession;
@@ -67,6 +74,8 @@ export interface TodayResponse {
   readiness_answered: boolean;
   streak: number;
   relativity: Relativity;
+  can_delay: boolean;
+  delay: DelayInfo | null;
 }
 
 export interface RoutineDay {

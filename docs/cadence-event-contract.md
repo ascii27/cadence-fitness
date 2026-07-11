@@ -33,7 +33,7 @@ Every event is one Jester item of a **single type: `cadence_event`**. The specif
 
 ```json
 {
-  "event_type": "workout_logged | milestone | routine_reverted",
+  "event_type": "workout_logged | milestone | routine_reverted | session_delayed | session_delay_reverted",
   "occurred_at": "2026-06-28T17:22:00.123456",
   "data": { /* kind-specific */ }
 }
@@ -159,6 +159,63 @@ update). This is **direct negative feedback on Eva's last change.**
 preferences (e.g. they didn't want that added session or that volume jump). The active routine is now
 `to_version`; reconcile internal state to that. Consider asking *why* before re-tuning in that
 direction.
+
+### 4.4 `session_delayed` — the user pushed a session back one day
+
+**Fires:** when the user delays a day's planned session to the next day. The source day
+(`from_date`) becomes rest; the target day (`to_date` = source + 1) takes the moved session and
+loses whatever it had planned (`negated_*`). A given occurrence can be delayed only once.
+
+**Dedupe key:** `data.delay_id`.
+
+```json
+{
+  "event_type": "session_delayed",
+  "occurred_at": "2026-07-04T09:00:00.123456",
+  "data": {
+    "delay_id": "1c2b3a4d-…",
+    "from_date": "2026-07-02", "to_date": "2026-07-03",
+    "from_day_of_week": "thursday", "to_day_of_week": "friday",
+    "moved_session_type": "run", "moved_label": "Easy Run",
+    "negated_session_type": "strength", "negated_label": "Lower Body & Core",
+    "routine_version": 1
+  }
+}
+```
+
+| field | type | meaning |
+|---|---|---|
+| `delay_id` | string | stable id for this delay; matches a later `session_delay_reverted` |
+| `from_date` / `to_date` | `YYYY-MM-DD` | the day emptied / the day that received the session |
+| `from_day_of_week` / `to_day_of_week` | string | weekday names for convenience |
+| `moved_session_type` / `moved_label` | string | the session that moved onto `to_date` |
+| `negated_session_type` / `negated_label` | string \| null | what `to_date` had planned and lost |
+| `routine_version` | int \| null | active routine version at delay time |
+
+**How Eva should act:** a schedule adjustment, not a skip — the workout was moved, not missed, and the
+source day is excused from the streak. Treat as a mild signal about timing/energy, not non-adherence.
+
+### 4.5 `session_delay_reverted` — the user undid a delay
+
+**Fires:** when the user undoes a delay. Both days return to their normal derived plan and the
+once-per-occurrence allowance is freed.
+
+**Dedupe key:** `data.delay_id` (pairs with the original `session_delayed`).
+
+```json
+{
+  "event_type": "session_delay_reverted",
+  "occurred_at": "2026-07-04T10:00:00.123456",
+  "data": {
+    "delay_id": "1c2b3a4d-…",
+    "from_date": "2026-07-02", "to_date": "2026-07-03",
+    "reverted_at": "2026-07-04T10:00:00.123456"
+  }
+}
+```
+
+**How Eva should act:** cancel any inference drawn from the matching `session_delayed` (`delay_id`);
+the original plan is restored.
 
 ---
 

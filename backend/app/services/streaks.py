@@ -35,15 +35,28 @@ def status_by_date(logs: list[SessionLog]) -> dict[str, str | None]:
     return out
 
 
+def _is_planned(dow: str, iso_d: str, planned, excused, extra_planned) -> bool:
+    """A date is a planned workout day unless excused (delayed away); a delay
+    target (extra_planned) counts even on a normally-rest weekday."""
+    if iso_d in excused:
+        return False
+    return dow in planned or iso_d in extra_planned
+
+
 def compute_current_streak(
     planned: set[str],
     statuses: dict[str, str | None],
     today: date,
+    *,
+    excused: set[str] = frozenset(),
+    extra_planned: set[str] = frozenset(),
 ) -> int:
     """Consecutive planned days completed/partial, walking back from today.
 
     Rest days are skipped (neither count nor break). Today gets grace: if it's a
     planned day with no log yet, the day isn't over, so it doesn't break the streak.
+    Delay overrides: `excused` dates (delayed away) are skipped like rest;
+    `extra_planned` dates (delay targets) count as planned workout days.
     """
     if not planned:
         return 0
@@ -52,7 +65,7 @@ def compute_current_streak(
     # Bound the walk so a misconfigured routine can't loop forever.
     for _ in range(366):
         dow = d.strftime("%A").lower()
-        if dow in planned:
+        if _is_planned(dow, iso(d), planned, excused, extra_planned):
             status = statuses.get(iso(d))
             if status in _GOOD:
                 streak += 1
@@ -69,6 +82,9 @@ def compute_longest_streak(
     statuses: dict[str, str | None],
     start: date,
     today: date,
+    *,
+    excused: set[str] = frozenset(),
+    extra_planned: set[str] = frozenset(),
 ) -> int:
     """Scan forward from start to today; longest run of completed/partial planned days."""
     if not planned or start > today:
@@ -78,7 +94,7 @@ def compute_longest_streak(
     d = start
     while d <= today:
         dow = d.strftime("%A").lower()
-        if dow in planned:
+        if _is_planned(dow, iso(d), planned, excused, extra_planned):
             status = statuses.get(iso(d))
             if status in _GOOD:
                 run += 1
@@ -101,6 +117,9 @@ def weekly_summary(
     statuses: dict[str, str | None],
     today: date,
     weeks: int = 12,
+    *,
+    excused: set[str] = frozenset(),
+    extra_planned: set[str] = frozenset(),
 ) -> list[dict]:
     """Planned vs completed counts per week for the last `weeks` weeks."""
     current_week_start = week_start(today)
@@ -114,7 +133,7 @@ def weekly_summary(
             if d > today:
                 continue
             dow = d.strftime("%A").lower()
-            if dow in planned:
+            if _is_planned(dow, iso(d), planned, excused, extra_planned):
                 planned_count += 1
                 if statuses.get(iso(d)) in _GOOD:
                     completed_count += 1

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -62,6 +62,34 @@ def milestone_payload(streak_days: int, logentry: SessionLog) -> dict:
         "streak_days": streak_days,
         "session_date": logentry.session_date,
         "log_id": logentry.log_id,
+    }
+
+
+def _dow(iso_date: str) -> str:
+    return date.fromisoformat(iso_date).strftime("%A").lower()
+
+
+def session_delayed_payload(delay) -> dict:
+    return {
+        "delay_id": delay.delay_id,
+        "from_date": delay.from_date,
+        "to_date": delay.to_date,
+        "from_day_of_week": _dow(delay.from_date),
+        "to_day_of_week": _dow(delay.to_date),
+        "moved_session_type": delay.session_type,
+        "moved_label": delay.label,
+        "negated_session_type": delay.negated_type,
+        "negated_label": delay.negated_label,
+        "routine_version": delay.routine_version,
+    }
+
+
+def session_delay_reverted_payload(delay) -> dict:
+    return {
+        "delay_id": delay.delay_id,
+        "from_date": delay.from_date,
+        "to_date": delay.to_date,
+        "reverted_at": (delay.reverted_at or utcnow()).isoformat(),
     }
 
 

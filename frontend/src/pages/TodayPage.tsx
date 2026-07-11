@@ -7,6 +7,7 @@ import ReadinessCheck from "../components/ReadinessCheck";
 import EvaUpdateBanner from "../components/EvaUpdateBanner";
 import StreakMeter from "../components/StreakMeter";
 import DayNav from "../components/DayNav";
+import DelayControls from "../components/DelayControls";
 import Skeleton from "../components/Skeleton";
 
 export default function TodayPage() {
@@ -83,6 +84,8 @@ function DayBody({
       ) : (
         <SessionCard session={session} log={log} dateLabel={dateLabel} relativity={relativity} logHref={logHref} />
       )}
+
+      <DelayControls data={data} />
     </div>
   );
 }
