@@ -8,6 +8,7 @@ import EvaUpdateBanner from "../components/EvaUpdateBanner";
 import StreakMeter from "../components/StreakMeter";
 import DayNav from "../components/DayNav";
 import DelayControls from "../components/DelayControls";
+import DayContextToggle from "../components/DayContextToggle";
 import Skeleton from "../components/Skeleton";
 
 export default function TodayPage() {
@@ -86,6 +87,10 @@ function DayBody({
       )}
 
       <DelayControls data={data} />
+
+      {relativity !== "past" && !session.is_rest && (
+        <DayContextToggle sessionDate={session_date} current={data.day_context} />
+      )}
     </div>
   );
 }

@@ -57,8 +57,10 @@ class SessionLog(Base):
     session_type: Mapped[str] = mapped_column(String, nullable=False)  # run|strength|mobility|rest
     label: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str | None] = mapped_column(String, nullable=True)  # completed|partial|missed|swapped
-    swap_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # joint_pain|tired|null
+    swap_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # joint_pain|office_day|tired|null
     readiness: Mapped[str | None] = mapped_column(String, nullable=True)  # great|tired|joint_pain|null
+    day_context: Mapped[str] = mapped_column(String, default="normal")  # normal|office_day
+    variant: Mapped[str | None] = mapped_column(String, nullable=True)  # primary|fallback|swapped
     duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rounds_completed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)

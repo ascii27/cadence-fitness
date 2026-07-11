@@ -46,6 +46,8 @@ def workout_logged_payload(logentry: SessionLog) -> dict:
         "rating": logentry.rating,
         "readiness": logentry.readiness,
         "swap_reason": logentry.swap_reason,
+        "day_context": logentry.day_context,
+        "variant": logentry.variant,
         "routine_version": logentry.routine_version,
         "health_metrics": logentry.health_metrics or {
             "avg_hr_bpm": None,

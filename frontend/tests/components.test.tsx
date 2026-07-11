@@ -63,6 +63,19 @@ describe("SessionCard", () => {
     renderCard(<SessionCard session={swapped} log={null} dateLabel="Monday" />);
     expect(screen.getByText(/Swapped to mobility/i)).toBeInTheDocument();
   });
+
+  it("shows an office-day notice for an office fallback", () => {
+    const office: DerivedSession = {
+      ...baseSession,
+      session_type: "mobility",
+      label: "Desk Reset",
+      swapped: true,
+      swap_reason: "office_day",
+    };
+    renderCard(<SessionCard session={office} log={null} dateLabel="Monday" />);
+    expect(screen.getByText(/office day/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Swapped to mobility/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("StarRating", () => {

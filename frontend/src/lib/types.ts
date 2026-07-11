@@ -1,6 +1,8 @@
 export type SessionType = "run" | "strength" | "mobility" | "rest";
 export type Status = "completed" | "partial" | "missed" | "swapped";
 export type Readiness = "great" | "tired" | "joint_pain";
+export type DayContext = "normal" | "office_day";
+export type Variant = "primary" | "fallback" | "swapped";
 
 export interface Exercise {
   name: string;
@@ -56,6 +58,8 @@ export interface SessionLog {
   source: string;
   health_metrics: Record<string, number | null>;
   routine_version: number | null;
+  day_context: DayContext;
+  variant: Variant | null;
 }
 
 export type Relativity = "past" | "today" | "future";
@@ -76,6 +80,7 @@ export interface TodayResponse {
   relativity: Relativity;
   can_delay: boolean;
   delay: DelayInfo | null;
+  day_context: DayContext;
 }
 
 export interface RoutineDay {
@@ -88,6 +93,15 @@ export interface RoutineDay {
   hr_zone?: string | null;
   hr_cap_bpm?: number | null;
   progression_rule?: string | null;
+  fallback_session?: FallbackSession | null;
+}
+
+export interface FallbackSession {
+  session_type: SessionType;
+  label: string | null;
+  modality?: string | null;
+  duration_minutes?: number | null;
+  exercises?: Exercise[];
 }
 
 export interface Routine {

@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createElement } from "react";
-import { useLogWorkout, useEditLog, useDelay, useUndelay } from "./queries";
+import { useLogWorkout, useEditLog, useDelay, useUndelay, useDayContext } from "./queries";
 
 function wrapper(qc: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
@@ -71,5 +71,16 @@ describe("mutations invalidate the per-day cache", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(qc.getQueryState(["day", "2026-07-02"])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(["adherence"])?.isInvalidated).toBe(true);
+  });
+
+  it("useDayContext invalidates today and the day cache", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["day", "2026-07-06"], { session_date: "2026-07-06" });
+
+    const { result } = renderHook(() => useDayContext(), { wrapper: wrapper(qc) });
+    result.current.mutate({ day_context: "office_day", session_date: "2026-07-06" });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(["day", "2026-07-06"])?.isInvalidated).toBe(true);
   });
 });

@@ -97,6 +97,9 @@ export default function HistoryPage() {
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR[selectedLog.status!] }} />
                 <span className="font-medium">{titleCase(selectedLog.status!)}</span>
                 <span className="text-faint">· {selectedLog.label}</span>
+                {selectedLog.variant === "fallback" && (
+                  <span className="rounded-md bg-surface-2 px-2 py-0.5 text-xs text-sky">↷ Office fallback</span>
+                )}
               </div>
               <div className="flex gap-4 text-sm text-muted">
                 {selectedLog.duration_minutes != null && <span className="tnum">{selectedLog.duration_minutes} min</span>}
@@ -149,7 +152,10 @@ export default function HistoryPage() {
                   <span className="flex items-center gap-3">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: l.status ? STATUS_COLOR[l.status] : "var(--color-faint)" }} />
                     <span>
-                      <span className="block font-medium">{l.label ?? titleCase(l.session_type)}</span>
+                      <span className="block font-medium">
+                        {l.label ?? titleCase(l.session_type)}
+                        {l.variant === "fallback" && <span className="ml-2 text-xs text-sky">↷ fallback</span>}
+                      </span>
                       <span className="tnum text-xs text-faint">{shortDate(l.session_date)}</span>
                     </span>
                   </span>

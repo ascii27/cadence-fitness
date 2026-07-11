@@ -9,6 +9,7 @@ from ..auth import require_user
 from ..db import get_db
 from ..models import SessionLog, utcnow
 from ..schemas import (
+    DayContextIn,
     DelayInfoOut,
     DelayIn,
     LogCreateIn,
@@ -60,7 +61,8 @@ def _build_day(db: Session, d, today=None) -> TodayOut:
     routine = get_current_routine(db)
     existing = _find_log_for_date(db, date_str)
     readiness = existing.readiness if existing else None
-    session, delay_info = delays.resolve_day(db, d, routine, readiness)
+    day_context = existing.day_context if existing else "normal"
+    session, delay_info = delays.resolve_day(db, d, routine, readiness, day_context)
     has_log = existing is not None and existing.status is not None
     log_out = SessionLogOut.model_validate(existing) if has_log else None
 
@@ -75,6 +77,7 @@ def _build_day(db: Session, d, today=None) -> TodayOut:
         relativity=relativity,
         can_delay=delays.can_delay(db, d, today=today, has_log=has_log, routine=routine),
         delay=DelayInfoOut(**vars(delay_info)) if delay_info else None,
+        day_context=day_context or "normal",
     )
 
 
@@ -183,6 +186,32 @@ async def set_readiness(
     )
 
 
+@router.post("/day-context", response_model=TodayOut)
+async def set_day_context(
+    body: DayContextIn,
+    _: str = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> TodayOut:
+    """Mark a day as normal / office day (reversible). Persists on the day's log
+    and re-derives — an office day swaps a real workout for its fallback."""
+    d = _parse(body.session_date) if body.session_date else today_date()
+    date_str = d.isoformat()
+    dow = day_of_week_for(d)
+    routine = get_current_routine(db)
+
+    logentry = _find_log_for_date(db, date_str)
+    if logentry is None:
+        logentry = SessionLog(
+            session_date=date_str,
+            day_of_week=dow,
+            session_type=derive_session(routine, dow).session_type,
+        )
+        db.add(logentry)
+    logentry.day_context = body.day_context
+    db.commit()
+    return _build_day(db, d, today=d)
+
+
 def _parse(date_str: str):
     from datetime import date
 
@@ -209,13 +238,27 @@ async def create_log(
 
     logentry.session_type = body.session_type or (logentry.session_type or derived.session_type)
     logentry.label = body.label or logentry.label or derived.label
-    logentry.status = body.status
     logentry.duration_minutes = body.duration_minutes
     logentry.rounds_completed = body.rounds_completed
     logentry.rating = body.rating
     logentry.notes = body.notes
     if body.swap_reason:
         logentry.swap_reason = body.swap_reason
+
+    # Variant (server-inferred): joint_pain swap > office-day fallback > primary.
+    if logentry.swap_reason == "joint_pain":
+        logentry.variant = "swapped"
+    elif (logentry.day_context or "normal") == "office_day":
+        logentry.variant = "fallback"
+    else:
+        logentry.variant = "primary"
+
+    # A completed fallback counts as a partial — constrained adherence, not a miss.
+    status = body.status
+    if logentry.variant == "fallback" and status == "completed":
+        status = "partial"
+    logentry.status = status
+
     logentry.source = "manual"
     logentry.routine_version = version
     db.flush()

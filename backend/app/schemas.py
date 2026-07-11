@@ -30,6 +30,18 @@ class CatalogExercise(BaseModel):
     image: str  # path to the SVG visual, e.g. /exercises/push-up.svg
 
 
+class FallbackSession(BaseModel):
+    """A minimum-viable alternative for a disrupted (office) day."""
+    session_type: str
+    label: Optional[str] = None
+    modality: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    exercises: list[Exercise] = Field(default_factory=list)
+    hr_zone: Optional[str] = None
+    hr_cap_bpm: Optional[int] = None
+    progression_rule: Optional[str] = None
+
+
 class RoutineDay(BaseModel):
     day_of_week: str
     session_type: str  # strength | run | mobility | rest
@@ -40,6 +52,7 @@ class RoutineDay(BaseModel):
     hr_zone: Optional[str] = None
     hr_cap_bpm: Optional[int] = None
     progression_rule: Optional[str] = None
+    fallback_session: Optional[FallbackSession] = None
 
 
 class RoutineOut(BaseModel):
@@ -114,6 +127,8 @@ class SessionLogOut(BaseModel):
     source: str
     health_metrics: dict[str, Any] = Field(default_factory=dict)
     routine_version: Optional[int] = None
+    day_context: str = "normal"
+    variant: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -139,10 +154,16 @@ class TodayOut(BaseModel):
     relativity: Literal["past", "today", "future"] = "today"
     can_delay: bool = False
     delay: Optional[DelayInfoOut] = None
+    day_context: Literal["normal", "office_day"] = "normal"
 
 
 class ReadinessIn(BaseModel):
     readiness: Literal["great", "tired", "joint_pain"]
+    session_date: Optional[str] = None  # defaults to today
+
+
+class DayContextIn(BaseModel):
+    day_context: Literal["normal", "office_day"]
     session_date: Optional[str] = None  # defaults to today
 
 
@@ -156,6 +177,7 @@ class LogCreateIn(BaseModel):
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     notes: Optional[str] = None
     swap_reason: Optional[str] = None
+    variant: Optional[Literal["primary", "fallback", "swapped"]] = None
 
 
 class LogPatchIn(BaseModel):
@@ -164,6 +186,7 @@ class LogPatchIn(BaseModel):
     rounds_completed: Optional[int] = None
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     notes: Optional[str] = None
+    variant: Optional[Literal["primary", "fallback", "swapped"]] = None
 
 
 class LogSaveResult(BaseModel):

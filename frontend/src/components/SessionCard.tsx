@@ -33,8 +33,13 @@ export default function SessionCard({ session, log, dateLabel, relativity = "tod
       </h1>
 
       {session.swapped && (
-        <p className="mt-2 inline-flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-1.5 text-xs text-go">
-          ↺ Swapped to mobility — {titleCase(session.swap_reason ?? "")}
+        <p
+          className="mt-2 inline-flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-1.5 text-xs"
+          style={{ color: session.swap_reason === "office_day" ? "var(--color-sky)" : "var(--color-go)" }}
+        >
+          {session.swap_reason === "office_day"
+            ? "↷ Office day — minimum-viable session"
+            : `↺ Swapped to mobility — ${titleCase(session.swap_reason ?? "")}`}
         </p>
       )}
 

@@ -12,7 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth
 from .config import get_settings
-from .db import SessionLocal, create_all
+from .db import SessionLocal, create_all, ensure_columns
 from .routers import adherence, exercises, goals, health, routines, sessions, state
 from .services import outbox
 from .services.repair import repair_log_sessions
@@ -25,6 +25,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_all()
+    ensure_columns()  # add post-deploy columns to an existing DB (idempotent)
     db = SessionLocal()
     try:
         ensure_seed(db)

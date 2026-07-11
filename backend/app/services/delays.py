@@ -50,20 +50,20 @@ def _rest_session(dow: str, version: int | None) -> DerivedSession:
     )
 
 
-def resolve_day(db: Session, d: date, routine, readiness):
+def resolve_day(db: Session, d: date, routine, readiness, day_context=None):
     """Return (session, DelayInfo|None) for a date, applying any active delay."""
     iso = _iso(d)
     version = routine.version if routine else None
     for dl in active_delays(db):
         if dl.to_date == iso:
             src = date.fromisoformat(dl.from_date)
-            session = derive_session(routine, day_of_week_for(src), readiness)
+            session = derive_session(routine, day_of_week_for(src), readiness, day_context)
             return session, DelayInfo(dl.delay_id, "incoming", dl.from_date, dl.to_date)
         if dl.from_date == iso:
             return _rest_session(day_of_week_for(d), version), DelayInfo(
                 dl.delay_id, "away", dl.from_date, dl.to_date
             )
-    return derive_session(routine, day_of_week_for(d), readiness), None
+    return derive_session(routine, day_of_week_for(d), readiness, day_context), None
 
 
 def _involved_dates(db: Session) -> set[str]:

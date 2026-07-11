@@ -10,6 +10,7 @@ import * as queue from "./offlineQueue";
 import type {
   Adherence,
   CatalogExercise,
+  DayContext,
   Goals,
   LogCreate,
   LogSaveResult,
@@ -103,6 +104,19 @@ export function useReadiness() {
       api.post<TodayResponse>("/api/sessions/readiness", { readiness, session_date: todayISO() }),
     onSuccess: (data) => {
       qc.setQueryData(["today"], data);
+    },
+  });
+}
+
+export function useDayContext() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { day_context: DayContext; session_date: string }) =>
+      api.post<TodayResponse>("/api/sessions/day-context", vars),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["today"] });
+      qc.invalidateQueries({ queryKey: ["day"] });
+      qc.invalidateQueries({ queryKey: ["adherence"] });
     },
   });
 }

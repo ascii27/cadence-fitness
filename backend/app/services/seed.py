@@ -38,6 +38,16 @@ SEED_DAYS = [
             {"name": "Push-ups", "reps": None, "note": "max reps per round", "slug": "push-up"},
             {"name": "Plank", "reps": None, "note": "30 sec hold", "slug": "plank"},
         ],
+        "fallback_session": {
+            "session_type": "mobility",
+            "label": "Desk Reset",
+            "modality": "continuous",
+            "duration_minutes": 10,
+            "exercises": [
+                {"name": "Chair squats", "reps": None, "note": "2 x 15, slow"},
+                {"name": "Doorway chest stretch", "reps": None, "note": "30s each side"},
+            ],
+        },
     },
     {
         "day_of_week": "tuesday",
@@ -72,6 +82,16 @@ SEED_DAYS = [
             {"name": "Glute bridge", "reps": None, "note": "max reps per round", "slug": "glute-bridge"},
             {"name": "Side plank", "reps": None, "note": "30 sec each side", "slug": "side-plank"},
         ],
+        "fallback_session": {
+            "session_type": "mobility",
+            "label": "Desk Reset (Lower)",
+            "modality": "continuous",
+            "duration_minutes": 10,
+            "exercises": [
+                {"name": "Standing hip openers", "reps": None, "note": "1 min each side"},
+                {"name": "Calf + hamstring stretch", "reps": None, "note": "hold 45s"},
+            ],
+        },
     },
     {
         "day_of_week": "saturday",
