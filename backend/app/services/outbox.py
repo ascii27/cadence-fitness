@@ -95,6 +95,19 @@ def session_delay_reverted_payload(delay) -> dict:
     }
 
 
+def health_logged_payload(entry) -> dict:
+    return {
+        "entry_date": entry.entry_date,
+        "weight_kg": entry.weight_kg,
+        "systolic": entry.systolic,
+        "diastolic": entry.diastolic,
+        "pulse": entry.pulse,
+        "sleep_minutes": entry.sleep_minutes,
+        "sleep_quality": entry.sleep_quality,
+        "source": entry.source,
+    }
+
+
 def routine_reverted_payload(from_version: int, to_version: int) -> dict:
     return {
         "from_version": from_version,

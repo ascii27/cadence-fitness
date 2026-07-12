@@ -216,3 +216,34 @@ class StateOut(BaseModel):
 
 class MeOut(BaseModel):
     email: str
+
+
+# ---- Vitals (daily health entries) ----
+class HealthEntryIn(BaseModel):
+    """Partial-friendly: every field optional; only set fields are written.
+
+    Use `.model_dump(exclude_unset=True)` so an unsent field is left untouched
+    rather than cleared.
+    """
+    weight_kg: Optional[float] = Field(default=None, ge=20, le=400)
+    systolic: Optional[int] = Field(default=None, ge=60, le=260)
+    diastolic: Optional[int] = Field(default=None, ge=40, le=160)
+    pulse: Optional[int] = Field(default=None, ge=30, le=220)
+    sleep_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    sleep_quality: Optional[int] = Field(default=None, ge=1, le=5)
+    notes: Optional[str] = None
+
+
+class HealthEntryOut(BaseModel):
+    entry_date: str
+    weight_kg: Optional[float] = None
+    systolic: Optional[int] = None
+    diastolic: Optional[int] = None
+    pulse: Optional[int] = None
+    sleep_minutes: Optional[int] = None
+    sleep_quality: Optional[int] = None
+    notes: Optional[str] = None
+    source: str = "manual"
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
