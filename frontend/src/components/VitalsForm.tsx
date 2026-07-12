@@ -62,8 +62,10 @@ export default function VitalsForm({
   const [pulse, setPulse] = useState(existing?.pulse?.toString() ?? "");
 
   const seededMinutes = existing?.sleep_minutes ?? null;
+  // Minutes are entered in 15-min blocks; snap a seeded value to the nearest block.
+  const snap15 = (m: number) => Math.min(45, Math.round(m / 15) * 15);
   const [sleepH, setSleepH] = useState(seededMinutes != null ? Math.floor(seededMinutes / 60) : 0);
-  const [sleepM, setSleepM] = useState(seededMinutes != null ? seededMinutes % 60 : 0);
+  const [sleepM, setSleepM] = useState(seededMinutes != null ? snap15(seededMinutes % 60) : 0);
   const [sleepTouched, setSleepTouched] = useState(false);
   const [quality, setQuality] = useState<number | null>(existing?.sleep_quality ?? null);
 
@@ -111,14 +113,34 @@ export default function VitalsForm({
       {/* Sleep */}
       <div className="card space-y-5 p-5">
         <p className="eyebrow text-faint">Sleep</p>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="mb-2.5 text-sm text-muted">Hours</p>
-            <Stepper value={sleepH} onChange={(v) => touchSleep(() => setSleepH(v))} min={0} max={24} label="hours" />
-          </div>
-          <div>
-            <p className="mb-2.5 text-sm text-muted">Minutes</p>
-            <Stepper value={sleepM} onChange={(v) => touchSleep(() => setSleepM(v))} min={0} max={59} label="minutes" />
+        <div>
+          <p className="mb-2.5 text-sm text-muted">Hours</p>
+          <Stepper value={sleepH} onChange={(v) => touchSleep(() => setSleepH(v))} min={0} max={24} label="hours" />
+        </div>
+        <div>
+          <p className="mb-2.5 text-sm text-muted">Minutes</p>
+          <div className="grid grid-cols-4 gap-2">
+            {[0, 15, 30, 45].map((m) => {
+              const active = sleepM === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  aria-label={`${m} minutes`}
+                  onClick={() => touchSleep(() => setSleepM(m))}
+                  className="tnum min-h-[52px] rounded-xl border bg-surface-2 font-mono text-lg transition active:scale-[0.98]"
+                  style={{
+                    borderColor: active ? "var(--color-ember)" : "var(--color-line)",
+                    color: active ? "var(--color-ember)" : "var(--color-muted)",
+                    background: active
+                      ? "color-mix(in oklab, var(--color-ember) 12%, var(--color-surface-2))"
+                      : undefined,
+                  }}
+                >
+                  :{String(m).padStart(2, "0")}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div>

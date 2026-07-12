@@ -39,9 +39,9 @@ describe("VitalsForm", () => {
     renderForm(null);
 
     fireEvent.change(screen.getByLabelText("Weight"), { target: { value: "80.5" } });
-    // 7h 03m of sleep via the steppers.
+    // 7h via the hours stepper, 45m via the 15-min block chips.
     for (let i = 0; i < 7; i++) fireEvent.click(screen.getByLabelText("increase hours"));
-    for (let i = 0; i < 3; i++) fireEvent.click(screen.getByLabelText("increase minutes"));
+    fireEvent.click(screen.getByLabelText("45 minutes"));
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -49,7 +49,7 @@ describe("VitalsForm", () => {
     const { path, body } = lastPutBody();
     expect(path).toBe(`/api/vitals/${DATE}`);
     expect(body.weight_kg).toBe(80.5);
-    expect(body.sleep_minutes).toBe(7 * 60 + 3);
+    expect(body.sleep_minutes).toBe(7 * 60 + 45);
   });
 
   it("seeds from an existing entry and preserves untouched sleep on save", async () => {
@@ -59,7 +59,7 @@ describe("VitalsForm", () => {
       systolic: 118,
       diastolic: 76,
       pulse: 58,
-      sleep_minutes: 445, // 7h25m
+      sleep_minutes: 450, // 7h30m
       sleep_quality: 4,
       notes: "rested",
       source: "manual",
@@ -73,7 +73,7 @@ describe("VitalsForm", () => {
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
 
     const { body } = lastPutBody();
-    expect(body.sleep_minutes).toBe(445); // untouched sleep preserved, not zeroed
+    expect(body.sleep_minutes).toBe(450); // untouched sleep preserved, not zeroed
     expect(body.systolic).toBe(118);
   });
 
