@@ -8,7 +8,7 @@ Design: [`docs/superpowers/specs/2026-11-29-react-native-app-design.md`](../docs
 Expo SDK 58 · expo-router (`src/app/`) · TanStack Query · NativeWind · `@kingstinct/react-native-healthkit`
 · expo-secure-store (API token) · AsyncStorage (offline queue, Health sync state) · EAS Build + EAS Update.
 
-HealthKit and Sign in with Apple need a **development build**. They don't work in Expo Go.
+The app runs as an EAS **preview build** (JS bundled, no Metro). HealthKit and Sign in with Apple don't work in Expo Go.
 
 ## Layout
 
@@ -28,34 +28,35 @@ npm install
 npm test                 # jest
 npm run typecheck        # tsc --noEmit
 npm run lint             # expo lint
-npx expo start --dev-client   # Metro, for a development build on the phone/simulator
+npx expo run:ios        # local debug build on the simulator (or a cabled phone) + Metro
 ```
 
 The API URL comes from `EXPO_PUBLIC_API_URL` (default `https://cadence-fitness.exe.xyz`; set per profile in `eas.json`).
-To use a local backend: `EXPO_PUBLIC_API_URL=http://<mac-ip>:8000 EXPO_PUBLIC_DEV_LOGIN=1 npx expo start --dev-client`
-(the backend needs `DEV_AUTH_BYPASS=true`). Dev builds, or `EXPO_PUBLIC_DEV_LOGIN=1`, show "Dev: owner / new user" buttons on the sign-in screen.
+To use a local backend: `EXPO_PUBLIC_API_URL=http://<mac-ip>:8000 EXPO_PUBLIC_DEV_LOGIN=1 npx expo run:ios`
+(the backend needs `DEV_AUTH_BYPASS=true`). Local debug builds (`__DEV__`), or `EXPO_PUBLIC_DEV_LOGIN=1`, show "Dev: owner / new user"
+buttons on the sign-in screen. Preview builds never do.
 
 ## Builds and updates
 
 | Profile | What | Channel |
 |---|---|---|
-| `development` | dev client, loads JS from Metro | `development` |
 | `preview` | internal ad hoc, JS bundled. **The day-to-day build.** | `preview` |
 | `production` | store build (configured, unused) | `production` |
 
 ```bash
-npx eas-cli@latest build --profile development --platform ios
 npx eas-cli@latest build --profile preview --platform ios
 npx eas-cli@latest update --channel preview --message "…"   # JS-only changes, over the air
 ```
 
 `runtimeVersion` uses the **fingerprint** policy. When native code or config changes, the fingerprint
 changes and OTA updates stop applying to old builds. Make a new build instead.
+There is no development (dev client) profile any more (ASC-84); the old dev-client app on the phone can be deleted
+once the preview build is installed. Updates are checked on launch and apply on the next launch.
 
 ## First-time setup (Michael)
 
 1. In `mobile/`, run `npx eas-cli@latest login`, then `npx eas-cli@latest device:create` and open the link on the iPhone to register it.
-2. Run the first `build --profile development`. Sign in to Apple when prompted (2FA) and let EAS
+2. Run the first `build --profile preview`. Sign in to Apple when prompted (2FA) and let EAS
    create the bundle ID `com.ascii27.cadence` with the **HealthKit** and **Sign in with Apple** capabilities.
 3. On the VM, set these in `.env` and restart:
    `APPLE_BUNDLE_ID=com.ascii27.cadence` and `OWNER_EMAIL=<your Apple ID email>`.
