@@ -211,8 +211,12 @@ class HealthMetric(Base):
 
 class OutboxEvent(Base):
     __tablename__ = "outbox_events"
+    # AUTOINCREMENT: a seq is never reused, so the Eva feed cursor only goes up.
+    __table_args__ = {"sqlite_autoincrement": True}
 
-    outbox_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    # Feed cursor for GET /api/eva/changes (ASC-74).
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    outbox_id: Mapped[str] = mapped_column(String, unique=True, nullable=False, default=_uuid)
     user_id: Mapped[str | None] = _user_fk()
     event_type: Mapped[str] = mapped_column(String, nullable=False)  # workout_logged|milestone|routine_reverted
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

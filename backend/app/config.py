@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     # Sign-in attempts allowed per IP per minute on /api/auth/apple.
     apple_auth_rate_per_minute: int = 20
 
-    # Eva inbound
-    eva_app_key: str = "eva-dev-key"
+    # Eva inbound. No default: unset closes every Eva route (503).
+    eva_app_key: str = ""
 
     # Jester outbound
     jester_base_url: str = ""

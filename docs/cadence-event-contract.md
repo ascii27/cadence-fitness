@@ -52,6 +52,34 @@ Every event is one Jester item of a **single type: `cadence_event`**. The specif
 
 ---
 
+## 3a. Pulling events: `GET /api/eva/changes` (ASC-74)
+
+hermes polls Cadence instead of reading Jester (Jester is being retired; both run side by side
+until the poller is proven). The outbox is the event log: every event above is one row, written in
+the same transaction as the user action, never deleted.
+
+```
+GET https://cadence-fitness.exe.xyz/api/eva/changes?after=<seq>&limit=<n ≤ 200>
+Authorization: Bearer {EVA_APP_KEY}
+
+200 {
+  "items": [ { "seq": 1042, "kind": "workout_logged", "occurred_at": "2026-11-29T07:12:00.123456Z", "data": { … } } ],
+  "next": 1042,   // pass as `after` next time; equals `after` when nothing is new
+  "more": false   // true → call again straight away
+}
+```
+
+- `seq` is an integer that only goes up. Start at `after=0` for the full history. `limit`
+  defaults to 200; larger values are capped at 200.
+- `kind` is the `event_type` above; `data` is exactly the per-kind body in §4. `occurred_at` is
+  UTC with a `Z` suffix.
+- Only rows older than **60 seconds** are served, and only for accounts that are `eva_coached`.
+- Dedupe on `seq` (it's unique). The per-kind natural keys in §4 still apply for upserts.
+- **401** for a wrong or missing key. **503** when the server has no `EVA_APP_KEY` configured:
+  every Eva route is then closed.
+
+---
+
 ## 4. Event kinds
 
 ### 4.1 `workout_logged` — the user logged a session

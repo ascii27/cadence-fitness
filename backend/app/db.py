@@ -108,6 +108,43 @@ def ensure_indexes(eng=None) -> None:
             conn.execute(text(ddl))
 
 
+_OUTBOX_COLUMNS = (
+    "outbox_id, user_id, event_type, payload, status, created_at, "
+    "sent_at, attempts, next_attempt_at, last_error"
+)
+
+
+def ensure_outbox_seq(eng=None) -> None:
+    """Give `outbox_events` an autoincrement `seq` (the Eva feed cursor). Idempotent.
+
+    SQLite can't add an autoincrement column with ALTER, so the table is
+    rebuilt from the model: rename, create, copy in creation order, drop.
+    Must run after `ensure_columns` (the copy needs `user_id`).
+    """
+    eng = eng or engine
+    if eng.dialect.name != "sqlite":
+        return
+    from .models import OutboxEvent
+
+    with eng.begin() as conn:
+        if not _table_exists(conn, "outbox_events"):
+            return
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(outbox_events)"))}
+        if "seq" in cols:
+            return
+        conn.execute(text("ALTER TABLE outbox_events RENAME TO outbox_events_old"))
+        # Indexes follow the renamed table; drop them so the new table can reuse the names.
+        for row in conn.execute(text("PRAGMA index_list(outbox_events_old)")).all():
+            if not row[1].startswith("sqlite_autoindex"):
+                conn.execute(text(f'DROP INDEX "{row[1]}"'))
+        OutboxEvent.__table__.create(conn)
+        conn.execute(text(
+            f"INSERT INTO outbox_events ({_OUTBOX_COLUMNS}) "
+            f"SELECT {_OUTBOX_COLUMNS} FROM outbox_events_old ORDER BY created_at, rowid"
+        ))
+        conn.execute(text("DROP TABLE outbox_events_old"))
+
+
 def migrate(eng=None) -> None:
     """Bring any DB (fresh or single-user Phase 1) to the current schema.
 
@@ -117,6 +154,7 @@ def migrate(eng=None) -> None:
     eng = eng or engine
     create_all(eng)
     ensure_columns(eng)
+    ensure_outbox_seq(eng)
     ensure_indexes(eng)
 
 
