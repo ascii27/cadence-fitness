@@ -166,6 +166,13 @@ foreground. Bundle ID `com.ascii27.cadence`.
     0 = off, set in Settings). Typed logs always win; rest-day activity is shown but never credited.
   * **Shows:** Today (activity card; on an unlogged planned day a "Did this instead?" prompt opens Log
     with that workout pre-linked — still confirm-first), History (ringed heatmap cells, day totals).
+  * **All other readings:** every quantity in `mobile/src/lib/healthkit/catalog.ts` (activity,
+    heart incl. resting/walking HR + VO₂ max, body measurements, blood glucose, nutrition, mobility,
+    audio) plus sleep stages and mindful minutes are read as per-day statistics and stored in
+    `health_metrics` (one row per user/date/key; `POST /api/health-metrics/import`, `GET
+    /api/health-metrics?start&end&metric=…`, `GET /api/health-metrics/{date}`). New readings are a
+    catalog line + `PERMISSIONS_VERSION` bump, no schema change. Shown raw on the Health tab.
+    Types newer than the device's iOS aren't requested.
   * **Eva:** not yet. No outbox event; `/api/state` stays logs-only, so Eva's adherence can differ
     from the app's streak until a follow-up adds an `activity_logged` kind (needs a Jester
     `cadence_event` change).

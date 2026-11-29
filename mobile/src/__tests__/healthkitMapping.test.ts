@@ -1,5 +1,9 @@
 import {
   buildActivityImport,
+  buildMetricsImport,
+  mindfulMinutesPerDay,
+  roundMetric,
+  sleepStagesForMorning,
   buildVitalsImport,
   standHoursPerDay,
   suggestableWorkouts,
@@ -201,5 +205,56 @@ describe("activity in", () => {
       { uuid: "long", duration_minutes: 40 },
     ];
     expect(suggestableWorkouts(ws, "linked").map((x) => x.uuid)).toEqual(["long", "short"]);
+  });
+});
+
+describe("health metrics in", () => {
+  it("splits a night into stages, overlaps counted once", () => {
+    const stages = sleepStagesForMorning(
+      [
+        sleep("2026-07-09", 22, 30, "2026-07-10", 6, 30, 0), // in bed 480
+        sleep("2026-07-09", 23, 0, "2026-07-10", 1, 0, 3), // core 120
+        sleep("2026-07-10", 0, 30, "2026-07-10", 1, 0, 3), // overlapping core (Watch + phone)
+        sleep("2026-07-10", 1, 0, "2026-07-10", 2, 0, 4), // deep 60
+        sleep("2026-07-10", 2, 0, "2026-07-10", 2, 30, 5), // REM 30
+        sleep("2026-07-10", 2, 30, "2026-07-10", 2, 40, 2), // awake 10
+      ],
+      "2026-07-10",
+    );
+    expect(stages).toEqual({
+      sleep_in_bed_minutes: 480,
+      sleep_asleep_minutes: 210,
+      sleep_core_minutes: 120,
+      sleep_deep_minutes: 60,
+      sleep_rem_minutes: 30,
+      sleep_awake_minutes: 10,
+    });
+  });
+
+  it("sums mindful minutes per day", () => {
+    const m = mindfulMinutesPerDay([
+      { startDate: at("2026-07-10", 7), endDate: at("2026-07-10", 7, 10) },
+      { startDate: at("2026-07-10", 21), endDate: at("2026-07-10", 21, 5) },
+    ]);
+    expect(m.get("2026-07-10")).toBe(15);
+  });
+
+  it("rounds without float noise", () => {
+    expect(roundMetric(0.1 + 0.2)).toBe(0.3);
+    expect(roundMetric(44.1234)).toBe(44.12);
+    expect(roundMetric(8432.7)).toBe(8433);
+  });
+
+  it("builds per-day readings: scaled values, nulls for covered keys with no data", () => {
+    const days = buildMetricsImport(["2026-07-09", "2026-07-10"], [
+      { keys: ["body_fat_pct"], unit: "%", scale: 100, rows: [{ date: "2026-07-10", key: "body_fat_pct", value: 0.183 }] },
+      { keys: ["heart_rate_bpm_avg", "heart_rate_bpm_min"], unit: "bpm", rows: [{ date: "2026-07-10", key: "heart_rate_bpm_avg", value: 71.26 }] },
+    ]);
+    expect(days[0].metrics).toEqual({ body_fat_pct: null, heart_rate_bpm_avg: null, heart_rate_bpm_min: null });
+    expect(days[1].metrics).toEqual({
+      body_fat_pct: { value: 18.3, unit: "%" },
+      heart_rate_bpm_avg: { value: 71.26, unit: "bpm" },
+      heart_rate_bpm_min: null,
+    });
   });
 });

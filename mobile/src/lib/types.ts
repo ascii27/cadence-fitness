@@ -131,6 +131,12 @@ export interface ActivityDay extends ActivityTotals {
   updated_at: string;
 }
 
+/** Every Apple Health reading stored for a day (keys from healthkit/catalog.ts). */
+export interface MetricsDay {
+  metric_date: string;
+  metrics: Record<string, { value: number; unit: string | null }>;
+}
+
 export interface RoutineDay {
   day_of_week: string;
   session_type: SessionType;

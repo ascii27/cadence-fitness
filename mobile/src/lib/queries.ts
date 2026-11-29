@@ -15,6 +15,7 @@ import type {
   HealthEntryInput,
   LogCreate,
   LogSaveResult,
+  MetricsDay,
   OnboardingInput,
   Readiness,
   Routine,
@@ -75,6 +76,13 @@ export function useActivityRange(start: string, end: string) {
   return useQuery({
     queryKey: ["activity", start, end],
     queryFn: () => api.get<ActivityDay[]>(`/api/activity?start=${start}&end=${end}`),
+  });
+}
+
+export function useHealthMetrics(date: string) {
+  return useQuery({
+    queryKey: ["health-metrics", date],
+    queryFn: () => api.get<MetricsDay>(`/api/health-metrics/${date}`),
   });
 }
 

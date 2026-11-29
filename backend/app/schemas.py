@@ -397,4 +397,40 @@ class ActivityImportOut(BaseModel):
     updated: list[str]  # dates whose stored values changed
 
 
+# ---- Health metrics (generic daily Apple Health readings) ----
+METRIC_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+
+
+class MetricValue(BaseModel):
+    value: float = Field(ge=-1e7, le=1e7, allow_inf_nan=False)
+    unit: Optional[str] = Field(default=None, max_length=24)
+
+
+class MetricsImportDay(BaseModel):
+    """One day of readings. A null value clears that reading; absent keys are left alone."""
+
+    metric_date: str
+    metrics: dict[str, Optional[MetricValue]] = Field(max_length=400)
+
+
+class MetricsImportIn(BaseModel):
+    days: list[MetricsImportDay] = Field(max_length=400)
+
+
+class MetricsImportOut(BaseModel):
+    updated: list[str]
+
+
+class MetricsDayOut(BaseModel):
+    metric_date: str
+    metrics: dict[str, MetricValue]
+
+
+class MetricPointOut(BaseModel):
+    metric_date: str
+    metric: str
+    value: float
+    unit: Optional[str] = None
+
+
 TodayOut.model_rebuild()

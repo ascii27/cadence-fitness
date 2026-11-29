@@ -51,6 +51,11 @@ export interface PlainDailySum {
   value: number;
 }
 
+export interface PlainInterval {
+  startDate: Date;
+  endDate: Date;
+}
+
 export interface PlainStandHour {
   startDate: Date;
   /** HKCategoryValueAppleStandHour: 0 stood, 1 idle */
@@ -141,26 +146,23 @@ export function latestPerDay<T extends { endDate: Date }>(samples: readonly T[])
   return out;
 }
 
-/**
- * Asleep minutes for the night ending on `morning` (local date): asleep-stage
- * samples within 18:00 the evening before → 18:00 that day, clipped to the
- * window, with overlaps (e.g. Watch + iPhone both recording) counted once.
- */
-export function sleepMinutesForMorning(samples: readonly PlainSleep[], morning: string): number | null {
+/** The 18:00 → 18:00 window for the night ending on `morning` (local date). */
+function nightWindow(morning: string): { start: number; end: number } {
   const end = localDate(morning);
   end.setHours(18, 0, 0, 0);
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+  return { start: end.getTime() - 24 * 60 * 60 * 1000, end: end.getTime() };
+}
 
-  const intervals = samples
-    .filter((s) => ASLEEP_VALUES.has(s.value))
-    .map((s) => [Math.max(s.startDate.getTime(), start.getTime()), Math.min(s.endDate.getTime(), end.getTime())])
+/** Minutes covered by the intervals within [start, end), overlaps counted once. */
+export function unionMinutes(intervals: readonly PlainInterval[], start: number, end: number): number | null {
+  const clipped = intervals
+    .map((s) => [Math.max(s.startDate.getTime(), start), Math.min(s.endDate.getTime(), end)])
     .filter(([a, b]) => b > a)
     .sort((x, y) => x[0] - y[0]);
-  if (intervals.length === 0) return null;
-
+  if (clipped.length === 0) return null;
   let total = 0;
-  let [curA, curB] = intervals[0];
-  for (const [a, b] of intervals.slice(1)) {
+  let [curA, curB] = clipped[0];
+  for (const [a, b] of clipped.slice(1)) {
     if (a <= curB) {
       curB = Math.max(curB, b);
     } else {
@@ -170,6 +172,51 @@ export function sleepMinutesForMorning(samples: readonly PlainSleep[], morning: 
   }
   total += curB - curA;
   return Math.round(total / 60000);
+}
+
+/**
+ * Asleep minutes for the night ending on `morning` (local date): asleep-stage
+ * samples within 18:00 the evening before → 18:00 that day, clipped to the
+ * window, with overlaps (e.g. Watch + iPhone both recording) counted once.
+ */
+export function sleepMinutesForMorning(samples: readonly PlainSleep[], morning: string): number | null {
+  const { start, end } = nightWindow(morning);
+  return unionMinutes(samples.filter((s) => ASLEEP_VALUES.has(s.value)), start, end);
+}
+
+const SLEEP_STAGE_KEYS: [string, ReadonlySet<number>][] = [
+  ["sleep_in_bed_minutes", new Set([0])],
+  ["sleep_asleep_minutes", ASLEEP_VALUES],
+  ["sleep_core_minutes", new Set([3])],
+  ["sleep_deep_minutes", new Set([4])],
+  ["sleep_rem_minutes", new Set([5])],
+  ["sleep_awake_minutes", new Set([2])],
+];
+
+/** Minutes per sleep stage for the night ending on `morning`; stages with no data are omitted. */
+export function sleepStagesForMorning(samples: readonly PlainSleep[], morning: string): Record<string, number> {
+  const { start, end } = nightWindow(morning);
+  const out: Record<string, number> = {};
+  for (const [key, values] of SLEEP_STAGE_KEYS) {
+    const mins = unionMinutes(samples.filter((s) => values.has(s.value)), start, end);
+    if (mins != null && mins > 0) out[key] = mins;
+  }
+  return out;
+}
+
+/** Mindful minutes per local day (by session start), overlaps counted once. */
+export function mindfulMinutesPerDay(sessions: readonly PlainInterval[]): Map<string, number> {
+  const byDay = new Map<string, PlainInterval[]>();
+  for (const s of sessions) {
+    const d = isoOf(s.startDate);
+    byDay.set(d, [...(byDay.get(d) ?? []), s]);
+  }
+  const out = new Map<string, number>();
+  for (const [d, list] of byDay) {
+    const mins = unionMinutes(list, -Infinity, Infinity);
+    if (mins) out.set(d, mins);
+  }
+  return out;
 }
 
 export function buildVitalsImport(
@@ -232,6 +279,49 @@ export function toHealthMetrics(stats: {
     active_energy_kcal: r(stats.energyKcal),
     hrv_ms: r(stats.hrvMs),
   };
+}
+
+// ---- Health metrics in ----
+
+export interface MetricReading {
+  value: number;
+  unit: string | null;
+}
+
+export interface MetricsImportDay {
+  metric_date: string;
+  /** null clears a reading Health no longer has; keys whose query failed are left out. */
+  metrics: Record<string, MetricReading | null>;
+}
+
+export interface MetricResult {
+  /** Metric keys this result covers (even with no data, so stale values clear). */
+  keys: readonly string[];
+  unit: string | null;
+  scale?: number;
+  rows: readonly { date: string; key: string; value: number }[];
+}
+
+/** Round to a sensible precision for storage (no float noise like 0.30000000000000004). */
+export function roundMetric(v: number): number {
+  const abs = Math.abs(v);
+  const dp = abs >= 1000 ? 0 : abs >= 1 ? 2 : 4;
+  return Math.round(v * 10 ** dp) / 10 ** dp;
+}
+
+/** One import item per date from the per-metric query results. */
+export function buildMetricsImport(dates: readonly string[], results: readonly MetricResult[]): MetricsImportDay[] {
+  return dates.map((date) => {
+    const metrics: Record<string, MetricReading | null> = {};
+    for (const r of results) {
+      for (const key of r.keys) metrics[key] = null;
+      for (const row of r.rows) {
+        if (row.date !== date || !Number.isFinite(row.value)) continue;
+        metrics[row.key] = { value: roundMetric(row.value * (r.scale ?? 1)), unit: r.unit };
+      }
+    }
+    return { metric_date: date, metrics };
+  });
 }
 
 // ---- Activity in ----

@@ -46,6 +46,7 @@ export function useAppSync(enabled: boolean) {
           qc.invalidateQueries({ queryKey: ["vitals"] });
           qc.invalidateQueries({ queryKey: ["vitals-recent"] });
         }
+        if (res.metricsUpdated.length) qc.invalidateQueries({ queryKey: ["health-metrics"] });
         if (res.activityUpdated.length) {
           // Activity can credit days, so streaks and adherence move too.
           invalidateDays(qc);

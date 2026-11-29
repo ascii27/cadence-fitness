@@ -49,8 +49,9 @@ function HealthCard() {
       qc.invalidateQueries({ queryKey: ["vitals"] });
       qc.invalidateQueries({ queryKey: ["vitals-recent"] });
       qc.invalidateQueries({ queryKey: ["activity"] });
+      qc.invalidateQueries({ queryKey: ["health-metrics"] });
       invalidateDays(qc);
-      const n = new Set([...res.updated, ...res.activityUpdated]).size;
+      const n = new Set([...res.updated, ...res.activityUpdated, ...res.metricsUpdated]).size;
       // Errors show below via useHealthSyncError.
       if (!res.errors.length) setMsg(n ? `Updated ${n} day(s).` : "Up to date.");
     } catch (e) {
@@ -75,7 +76,7 @@ function HealthCard() {
       <Text className="text-sm text-muted">
         {connected
           ? `Connected · last sync ${last ? last.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never"}`
-          : "Read vitals, steps, activity and workouts from Health, and save sessions as workouts."}
+          : "Read vitals, activity, heart, body, nutrition and sleep data from Health, and save sessions as workouts."}
       </Text>
       <Button title={connected ? "Sync with Health" : "Connect Apple Health"} variant="secondary" loading={busy} onPress={run} />
       {msg && <Text className="text-sm text-faint">{msg}</Text>}

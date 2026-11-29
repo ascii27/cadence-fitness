@@ -185,6 +185,30 @@ class ActivityDay(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class HealthMetric(Base):
+    """One daily Apple Health reading, e.g. resting_heart_rate_bpm = 52 on a date.
+
+    A flexible store for everything Health offers (heart, body, nutrition,
+    sleep stages, mobility, activity), so new readings need no schema change.
+    Keys and units are defined by the app's catalog
+    (mobile/src/lib/healthkit/catalog.ts). Never sent to Jester/Eva.
+    """
+
+    __tablename__ = "health_metrics"
+    __table_args__ = (
+        UniqueConstraint("user_id", "metric_date", "metric", name="uq_health_metrics_user_date_metric"),
+    )
+
+    metric_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    metric_date: Mapped[str] = mapped_column(String, nullable=False, index=True)  # YYYY-MM-DD
+    metric: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    unit: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="healthkit")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class OutboxEvent(Base):
     __tablename__ = "outbox_events"
 

@@ -12,9 +12,11 @@ jest.mock("@/lib/healthkit/native", () => ({
   bloodPressure: jest.fn(async () => []),
   sleep: jest.fn(async () => []),
   workouts: jest.fn(async () => []),
-  dailySums: jest.fn(async () => []),
+  dailyStatistics: jest.fn(async () => []),
+  mindfulSessions: jest.fn(async () => []),
   standHours: jest.fn(async () => []),
-  PERMISSIONS_VERSION: 2,
+  iosMajor: jest.fn(() => 18),
+  PERMISSIONS_VERSION: 3,
   workoutMetrics: jest.fn(),
   saveWorkout: jest.fn(async () => "NEW-UUID"),
   deleteWorkout: jest.fn(async () => undefined),
@@ -88,7 +90,7 @@ describe("sessions out", () => {
 });
 
 describe("health sync", () => {
-  const empty = { updated: [], activityUpdated: [], errors: [] };
+  const empty = { updated: [], activityUpdated: [], metricsUpdated: [], errors: [] };
 
   it("imports vitals days with data and is debounced", async () => {
     n.bodyMassKg.mockResolvedValueOnce([{ startDate: new Date(2026, 6, 10, 7), endDate: new Date(2026, 6, 10, 7), quantity: 80 }]);
@@ -105,8 +107,8 @@ describe("health sync", () => {
   });
 
   it("imports daily activity with only other apps' workouts", async () => {
-    n.dailySums.mockImplementation(async (id) =>
-      id === "HKQuantityTypeIdentifierStepCount" ? [{ date: "2026-07-10", value: 11234.4 }] : [],
+    n.dailyStatistics.mockImplementation(async (m) =>
+      m.id === "HKQuantityTypeIdentifierStepCount" ? [{ date: "2026-07-10", key: "steps", value: 11234.4 }] : [],
     );
     n.workouts.mockResolvedValueOnce([
       { uuid: "S", activityType: 37, startDate: new Date(2026, 6, 10, 7), endDate: new Date(2026, 6, 10, 7, 40), durationSeconds: 2400, sourceBundleId: "com.strava", sourceName: "Strava", energyKcal: 351.6 },
@@ -120,14 +122,53 @@ describe("health sync", () => {
     const today = days.find((d) => d.activity_date === "2026-07-10")!;
     expect(today.steps).toBe(11234);
     expect(today.workouts.map((w) => [w.uuid, w.energy_kcal])).toEqual([["S", 352]]);
-    n.dailySums.mockReset();
-    n.dailySums.mockResolvedValue([]);
+    n.dailyStatistics.mockReset();
+    n.dailyStatistics.mockResolvedValue([]);
     a.post.mockReset();
     a.post.mockResolvedValue({ updated: [], entries: [] });
   });
 
+  it("sends every catalog reading, scaled, with nulls clearing empty ones", async () => {
+    n.dailyStatistics.mockImplementation(async (m) => {
+      if (m.id === "HKQuantityTypeIdentifierVO2Max") return [{ date: "2026-07-10", key: "vo2max", value: 44.123 }];
+      if (m.id === "HKQuantityTypeIdentifierOxygenSaturation") return [{ date: "2026-07-10", key: "oxygen_saturation_pct", value: 0.97 }];
+      if (m.id === "HKQuantityTypeIdentifierDietarySodium") return [{ date: "2026-07-10", key: "sodium_mg", value: 2.3 }];
+      return [];
+    });
+    n.sleep.mockResolvedValueOnce([
+      { startDate: new Date(2026, 6, 9, 23), endDate: new Date(2026, 6, 10, 1), value: 4 }, // deep 120
+    ]);
+    await syncHealth({ force: true });
+    const call = a.post.mock.calls.find(([url]) => url === "/api/health-metrics/import")!;
+    const days = (call[1] as { days: { metric_date: string; metrics: Record<string, unknown> }[] }).days;
+    const today = days.find((d) => d.metric_date === "2026-07-10")!.metrics;
+    expect(today.vo2max).toEqual({ value: 44.12, unit: "ml/(kg*min)" });
+    expect(today.oxygen_saturation_pct).toEqual({ value: 97, unit: "%" });
+    expect(today.sodium_mg).toEqual({ value: 2300, unit: "mg" });
+    expect(today.sleep_deep_minutes).toEqual({ value: 120, unit: "min" });
+    expect(today.resting_heart_rate_bpm).toBeNull();
+    n.dailyStatistics.mockReset();
+    n.dailyStatistics.mockResolvedValue([]);
+  });
+
+  it("reports unreadable types without blocking the sync window", async () => {
+    n.dailyStatistics.mockImplementation(async (m) => {
+      if (m.id === "HKQuantityTypeIdentifierVO2Max") throw new Error("boom");
+      return [];
+    });
+    const res = await syncHealth({ force: true });
+    expect(res.errors).toEqual(["Couldn't read 1 reading(s): Cardio fitness (VO₂ max) (boom)"]);
+    // Readings that failed are left out (not cleared).
+    const call = a.post.mock.calls.find(([url]) => url === "/api/health-metrics/import")!;
+    const day = (call[1] as { days: { metrics: Record<string, unknown> }[] }).days[0];
+    expect("vo2max" in day.metrics).toBe(false);
+    await expect(syncHealth()).resolves.toMatchObject({ skipped: "debounced" });
+    n.dailyStatistics.mockReset();
+    n.dailyStatistics.mockResolvedValue([]);
+  });
+
   it("records failures, keeps the other part going, and retries next time", async () => {
-    n.dailySums.mockRejectedValueOnce(new Error("Authorization not determined"));
+    n.standHours.mockRejectedValueOnce(new Error("Authorization not determined"));
     const res = await syncHealth({ force: true });
     expect(res.errors).toEqual(["Activity: Authorization not determined"]);
     expect(await lastSyncError()).toBe("Activity: Authorization not determined");
