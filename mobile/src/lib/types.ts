@@ -89,6 +89,46 @@ export interface TodayResponse {
   can_delay: boolean;
   delay: DelayInfo | null;
   day_context: DayContext;
+  /** Apple Health activity for this date (ASC-73). */
+  activity?: ActivityDay | null;
+  /** Set when that activity credits this planned, unlogged day (counts as partial). */
+  activity_credit?: ActivityCredit | null;
+}
+
+// ---- Activity (Apple Health) ----
+export type ActivityCredit = "workout" | "steps";
+
+/** A Health workout from another app/device (Watch, Strava…). */
+export interface ActivityWorkout {
+  uuid: string;
+  activity_type: number;
+  name: string;
+  /** ISO-8601 start time */
+  start: string;
+  duration_minutes: number;
+  source_name: string | null;
+  energy_kcal: number | null;
+}
+
+export interface ActivityTotals {
+  steps: number | null;
+  distance_m: number | null;
+  exercise_minutes: number | null;
+  active_energy_kcal: number | null;
+  stand_hours: number | null;
+}
+
+export interface ActivityImportDay extends Partial<ActivityTotals> {
+  activity_date: string;
+  workouts: ActivityWorkout[];
+}
+
+export interface ActivityDay extends ActivityTotals {
+  activity_date: string;
+  workouts: ActivityWorkout[];
+  /** What would credit a planned day: a 10+ min workout or the step goal. */
+  credit: ActivityCredit | null;
+  updated_at: string;
 }
 
 export interface RoutineDay {
@@ -226,6 +266,8 @@ export interface User {
   timezone: string | null;
   onboarded: boolean;
   eva_coached: boolean;
+  /** Daily step goal; reaching it credits a planned day. 0 = off. */
+  step_goal?: number;
 }
 
 export interface AuthResult {

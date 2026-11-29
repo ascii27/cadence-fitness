@@ -1,14 +1,15 @@
 /**
  * Connectivity + background work while signed in:
  * - drains the offline queue on reconnect, on foreground and every 30s;
- * - syncs vitals from Apple Health on launch/foreground (debounced in sync.ts).
+ * - syncs vitals + daily activity from Apple Health on launch/foreground
+ *   (debounced in sync.ts; failures are stored and shown, see useHealthSyncError).
  */
 import NetInfo from "@react-native-community/netinfo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
-import { syncVitals } from "./healthkit/sync";
+import { syncHealth } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import { invalidateDays, sendQueued } from "./queries";
 
@@ -40,13 +41,18 @@ export function useAppSync(enabled: boolean) {
 
     const health = async () => {
       try {
-        const res = await syncVitals();
+        const res = await syncHealth();
         if (res.updated.length) {
           qc.invalidateQueries({ queryKey: ["vitals"] });
           qc.invalidateQueries({ queryKey: ["vitals-recent"] });
         }
+        if (res.activityUpdated.length) {
+          // Activity can credit days, so streaks and adherence move too.
+          invalidateDays(qc);
+          qc.invalidateQueries({ queryKey: ["activity"] });
+        }
       } catch {
-        /* Health unavailable or offline; try next foreground */
+        /* syncHealth records its own errors; this only guards storage failures */
       }
     };
 

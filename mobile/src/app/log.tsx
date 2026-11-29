@@ -14,12 +14,12 @@ import type { HealthMetrics, Status, TodayResponse } from "@/lib/types";
 const STATUSES: Status[] = ["completed", "partial", "missed"];
 
 export default function LogScreen() {
-  const { date } = useLocalSearchParams<{ date?: string }>();
+  const { date, workout } = useLocalSearchParams<{ date?: string; workout?: string }>();
   const target = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayISO();
   const day = useDay(target, todayISO());
   return (
     <Screen>
-      {day.isLoading || !day.data ? <Skeleton height={400} /> : <LogForm key={target} data={day.data} target={target} />}
+      {day.isLoading || !day.data ? <Skeleton height={400} /> : <LogForm key={target} data={day.data} target={target} preselect={typeof workout === "string" ? workout : undefined} />}
     </Screen>
   );
 }
@@ -57,7 +57,7 @@ function WorkoutPicker({ workouts, onPick, busy }: { workouts: PlainWorkout[]; o
   );
 }
 
-function LogForm({ data, target }: { data: TodayResponse; target: string }) {
+function LogForm({ data, target, preselect }: { data: TodayResponse; target: string; preselect?: string }) {
   const save = useLogWorkout();
   const { session, log: existing } = data;
   const isPast = data.relativity === "past";
@@ -76,16 +76,26 @@ function LogForm({ data, target }: { data: TodayResponse; target: string }) {
   const [healthWorkouts, setHealthWorkouts] = useState<PlainWorkout[]>([]);
   const [linked, setLinked] = useState<Linked | null>(null);
   const [linking, setLinking] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
   useEffect(() => {
     if (existing?.status) return;
     let cancelled = false;
     externalWorkoutsOn(target)
-      .then((ws) => !cancelled && setHealthWorkouts(ws))
-      .catch(() => undefined);
+      .then((ws) => {
+        if (cancelled) return;
+        setHealthWorkouts(ws);
+        // Opened from Today's "Did this instead?" prompt: link that workout.
+        const chosen = preselect ? ws.find((w) => w.uuid === preselect) : undefined;
+        if (chosen) void pick(chosen);
+        else if (preselect) setHealthError("That workout is no longer in Apple Health.");
+      })
+      .catch((e) => !cancelled && setHealthError(e instanceof Error ? e.message : "Couldn't read Apple Health."));
     return () => {
       cancelled = true;
     };
-  }, [target, existing?.status]);
+    // pick is stable enough for a one-shot preselect; re-running on it would re-link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, existing?.status, preselect]);
 
   async function pick(w: PlainWorkout) {
     setLinking(true);
@@ -159,6 +169,7 @@ function LogForm({ data, target }: { data: TodayResponse; target: string }) {
         </Text>
       )}
 
+      {healthError && <ErrorText>Apple Health: {healthError}</ErrorText>}
       {!linked && healthWorkouts.length > 0 && <WorkoutPicker workouts={healthWorkouts} onPick={pick} busy={linking} />}
       {linked && (
         <View className="flex-row items-center justify-between rounded-xl border border-line bg-surface-2 px-4 py-3">

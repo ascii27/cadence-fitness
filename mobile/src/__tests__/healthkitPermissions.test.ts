@@ -8,6 +8,18 @@ describe("HealthKit permission request", () => {
     for (const t of [...READ, ...SHARE]) expect(t).not.toMatch(/^HKCorrelationType/);
   });
 
+  it("reads daily activity types (ASC-73)", () => {
+    expect(READ).toEqual(
+      expect.arrayContaining([
+        "HKQuantityTypeIdentifierStepCount",
+        "HKQuantityTypeIdentifierDistanceWalkingRunning",
+        "HKQuantityTypeIdentifierAppleExerciseTime",
+        "HKQuantityTypeIdentifierActiveEnergyBurned",
+        "HKCategoryTypeIdentifierAppleStandHour",
+      ]),
+    );
+  });
+
   it("covers blood pressure via its systolic and diastolic quantity types", () => {
     expect(READ).toEqual(
       expect.arrayContaining(["HKQuantityTypeIdentifierBloodPressureSystolic", "HKQuantityTypeIdentifierBloodPressureDiastolic"]),

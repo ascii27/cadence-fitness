@@ -3,7 +3,14 @@
  * directly; `native.ts` feeds it plain objects.
  */
 import { isoAddDays, isoOf, localDate } from "../format";
-import type { HealthMetrics, SessionLog, SessionType, VitalsImportItem } from "../types";
+import type {
+  ActivityImportDay,
+  ActivityWorkout,
+  HealthMetrics,
+  SessionLog,
+  SessionType,
+  VitalsImportItem,
+} from "../types";
 
 // ---- Plain shapes (decoupled from the library's proxies) ----
 export interface PlainQuantity {
@@ -34,6 +41,20 @@ export interface PlainWorkout {
   durationSeconds: number;
   sourceBundleId: string;
   sourceName: string;
+  /** Total energy burned, if the workout recorded it. */
+  energyKcal?: number | null;
+}
+
+/** One local day's cumulative sum of a quantity (steps, metres, minutes, kcal). */
+export interface PlainDailySum {
+  date: string;
+  value: number;
+}
+
+export interface PlainStandHour {
+  startDate: Date;
+  /** HKCategoryValueAppleStandHour: 0 stood, 1 idle */
+  value: number;
 }
 
 // HKCategoryValueSleepAnalysis: 0 inBed, 1 asleepUnspecified, 2 awake, 3 core, 4 deep, 5 REM.
@@ -52,6 +73,23 @@ export const HK_ACTIVITY = {
   swimming: 46,
   highIntensityIntervalTraining: 63,
   mixedCardio: 73,
+  elliptical: 16,
+  rowing: 35,
+  cardioDance: 77,
+  boxing: 8,
+  kickboxing: 65,
+  pickleball: 79,
+  barre: 58,
+  stairs: 68,
+  pilates: 66,
+  coreTraining: 59,
+  crossTraining: 11,
+  stairClimbing: 44,
+  tennis: 48,
+  soccer: 41,
+  basketball: 6,
+  golf: 21,
+  climbing: 9,
   other: 3000,
 } as const;
 
@@ -194,6 +232,86 @@ export function toHealthMetrics(stats: {
     active_energy_kcal: r(stats.energyKcal),
     hrv_ms: r(stats.hrvMs),
   };
+}
+
+// ---- Activity in ----
+
+/** Workouts shorter than this don't credit a day (mirrors the backend). */
+export const MIN_CREDIT_WORKOUT_MINUTES = 10;
+
+/** Stood hours per local day (HKCategoryValueAppleStandHour.stood = 0). */
+export function standHoursPerDay(samples: readonly PlainStandHour[]): Map<string, number> {
+  const hours = new Map<string, Set<number>>();
+  for (const s of samples) {
+    if (s.value !== 0) continue;
+    const day = isoOf(s.startDate);
+    const set = hours.get(day) ?? new Set<number>();
+    set.add(s.startDate.getHours());
+    hours.set(day, set);
+  }
+  return new Map([...hours].map(([d, set]) => [d, set.size]));
+}
+
+export function toActivityWorkout(w: PlainWorkout): ActivityWorkout {
+  return {
+    uuid: w.uuid,
+    activity_type: w.activityType,
+    name: activityName(w.activityType),
+    start: w.startDate.toISOString(),
+    duration_minutes: durationMinutes(w),
+    source_name: w.sourceName || null,
+    energy_kcal: w.energyKcal != null && Number.isFinite(w.energyKcal) ? Math.round(w.energyKcal) : null,
+  };
+}
+
+export interface DailyActivityInput {
+  steps: readonly PlainDailySum[];
+  distanceM: readonly PlainDailySum[];
+  exerciseMinutes: readonly PlainDailySum[];
+  activeEnergyKcal: readonly PlainDailySum[];
+  stand: readonly PlainStandHour[];
+  /** External workouts only (see externalWorkouts). */
+  workouts: readonly PlainWorkout[];
+}
+
+/**
+ * One import item per date. Every date in range is sent (even if empty) so a
+ * day whose activity Health no longer has is cleared server-side; the server
+ * skips creating rows for empty days.
+ */
+export function buildActivityImport(dates: readonly string[], input: DailyActivityInput): ActivityImportDay[] {
+  const byDate = (rows: readonly PlainDailySum[]) => {
+    const m = new Map<string, number>();
+    for (const r of rows) if (Number.isFinite(r.value)) m.set(r.date, (m.get(r.date) ?? 0) + r.value);
+    return m;
+  };
+  const steps = byDate(input.steps);
+  const dist = byDate(input.distanceM);
+  const exercise = byDate(input.exerciseMinutes);
+  const energy = byDate(input.activeEnergyKcal);
+  const stand = standHoursPerDay(input.stand);
+  const pos = (n: number | undefined) => (n != null && n > 0 ? Math.round(n) : null);
+
+  return dates.map((date) => ({
+    activity_date: date,
+    steps: pos(steps.get(date)),
+    distance_m: pos(dist.get(date)),
+    exercise_minutes: pos(exercise.get(date)),
+    active_energy_kcal: pos(energy.get(date)),
+    stand_hours: pos(stand.get(date)),
+    workouts: workoutsOnDate(input.workouts, date).map(toActivityWorkout),
+  }));
+}
+
+/**
+ * Health workouts worth suggesting for a day's session: from other apps, not
+ * already linked to the log, longest first.
+ */
+export function suggestableWorkouts<T extends { uuid: string; duration_minutes: number }>(
+  workouts: readonly T[],
+  linkedUuid: string | null | undefined,
+): T[] {
+  return workouts.filter((w) => w.uuid !== linkedUuid).sort((a, b) => b.duration_minutes - a.duration_minutes);
 }
 
 // ---- Sessions out ----

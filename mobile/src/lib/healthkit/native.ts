@@ -13,13 +13,22 @@ import {
   queryCategorySamples,
   queryCorrelationSamples,
   queryQuantitySamples,
+  queryStatisticsCollectionForQuantity,
   queryWorkoutSamples,
   requestAuthorization,
   saveWorkoutSample,
 } from "@kingstinct/react-native-healthkit";
 
 import type { HealthMetrics } from "../types";
-import type { PlainBloodPressure, PlainQuantity, PlainSleep, PlainWorkout } from "./mapping";
+import { isoOf } from "../format";
+import type {
+  PlainBloodPressure,
+  PlainDailySum,
+  PlainQuantity,
+  PlainSleep,
+  PlainStandHour,
+  PlainWorkout,
+} from "./mapping";
 import { toHealthMetrics } from "./mapping";
 
 type WorkoutProxy = Awaited<ReturnType<typeof queryWorkoutSamples>>[number];
@@ -38,7 +47,18 @@ export const READ = [
   "HKQuantityTypeIdentifierHeight",
   "HKCharacteristicTypeIdentifierDateOfBirth",
   "HKCharacteristicTypeIdentifierBiologicalSex",
+  // Daily activity (ASC-73)
+  "HKQuantityTypeIdentifierStepCount",
+  "HKQuantityTypeIdentifierDistanceWalkingRunning",
+  "HKQuantityTypeIdentifierAppleExerciseTime",
+  "HKCategoryTypeIdentifierAppleStandHour",
 ] as const;
+
+/**
+ * Bump when READ/SHARE gain types: the app re-asks once on next sync so
+ * existing users see Apple's sheet for just the new types.
+ */
+export const PERMISSIONS_VERSION = 2;
 
 export const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
 
@@ -107,6 +127,7 @@ function plainWorkout(w: WorkoutProxy): PlainWorkout {
     durationSeconds: w.duration?.quantity ?? (w.endDate.getTime() - w.startDate.getTime()) / 1000,
     sourceBundleId: w.sourceRevision?.source?.bundleIdentifier ?? "",
     sourceName: w.sourceRevision?.source?.name ?? "",
+    energyKcal: w.totalEnergyBurned?.quantity ?? null,
   };
 }
 
@@ -117,6 +138,45 @@ export async function workouts(start: Date, end: Date): Promise<PlainWorkout[]> 
     w.dispose?.();
     return plain;
   });
+}
+
+type SumIdentifier =
+  | "HKQuantityTypeIdentifierStepCount"
+  | "HKQuantityTypeIdentifierDistanceWalkingRunning"
+  | "HKQuantityTypeIdentifierAppleExerciseTime"
+  | "HKQuantityTypeIdentifierActiveEnergyBurned";
+
+const SUM_UNITS: Record<SumIdentifier, string> = {
+  HKQuantityTypeIdentifierStepCount: "count",
+  HKQuantityTypeIdentifierDistanceWalkingRunning: "m",
+  HKQuantityTypeIdentifierAppleExerciseTime: "min",
+  HKQuantityTypeIdentifierActiveEnergyBurned: "kcal",
+};
+
+/**
+ * Per-local-day sums from `start` (a local midnight) to `end`. HealthKit's
+ * statistics query de-duplicates overlapping sources (iPhone + Watch steps).
+ */
+export async function dailySums(identifier: SumIdentifier, start: Date, end: Date): Promise<PlainDailySum[]> {
+  const rows = await queryStatisticsCollectionForQuantity(
+    identifier,
+    ["cumulativeSum"],
+    start,
+    { day: 1 },
+    // Unit strings are typed per identifier; the map above holds valid ones.
+    { filter: range(start, end), unit: SUM_UNITS[identifier] as never },
+  );
+  return rows
+    .filter((r) => r.startDate && r.sumQuantity)
+    .map((r) => ({ date: isoOf(r.startDate!), value: r.sumQuantity!.quantity }));
+}
+
+export async function standHours(start: Date, end: Date): Promise<PlainStandHour[]> {
+  const rows = await queryCategorySamples("HKCategoryTypeIdentifierAppleStandHour", {
+    filter: range(start, end),
+    limit: 0,
+  });
+  return rows.map((r) => ({ startDate: r.startDate, value: Number(r.value) }));
 }
 
 /** Heart rate / energy for a workout, plus HRV if a sample falls in its window. */

@@ -1,5 +1,8 @@
 import {
+  buildActivityImport,
   buildVitalsImport,
+  standHoursPerDay,
+  suggestableWorkouts,
   decideSessionWrite,
   externalWorkouts,
   HK_ACTIVITY,
@@ -143,5 +146,60 @@ describe("decideSessionWrite (sessions out)", () => {
       action: "delete",
       deleteUuid: "mine",
     });
+  });
+});
+
+describe("activity in", () => {
+  const w = (uuid: string, day: string, h: number, mins: number): PlainWorkout => ({
+    uuid,
+    activityType: HK_ACTIVITY.running,
+    startDate: at(day, h),
+    endDate: at(day, h, mins),
+    durationSeconds: mins * 60,
+    sourceBundleId: "com.strava",
+    sourceName: "Strava",
+  });
+
+  it("counts distinct stood hours per day", () => {
+    const m = standHoursPerDay([
+      { startDate: at("2026-07-10", 9), value: 0 },
+      { startDate: at("2026-07-10", 9, 30), value: 0 }, // same hour (Watch + duplicate)
+      { startDate: at("2026-07-10", 10), value: 1 }, // idle
+      { startDate: at("2026-07-10", 11), value: 0 },
+    ]);
+    expect(m.get("2026-07-10")).toBe(2);
+  });
+
+  it("builds one item per date with rounded totals and that day's workouts", () => {
+    const items = buildActivityImport(["2026-07-09", "2026-07-10"], {
+      steps: [{ date: "2026-07-10", value: 8432.7 }],
+      distanceM: [{ date: "2026-07-10", value: 6120.2 }],
+      exerciseMinutes: [{ date: "2026-07-10", value: 41 }],
+      activeEnergyKcal: [{ date: "2026-07-10", value: 512.4 }],
+      stand: [{ startDate: at("2026-07-10", 8), value: 0 }],
+      workouts: [w("A", "2026-07-10", 7, 35)],
+    });
+    expect(items[0]).toEqual({
+      activity_date: "2026-07-09",
+      steps: null,
+      distance_m: null,
+      exercise_minutes: null,
+      active_energy_kcal: null,
+      stand_hours: null,
+      workouts: [],
+    });
+    expect(items[1]).toMatchObject({ steps: 8433, distance_m: 6120, exercise_minutes: 41, active_energy_kcal: 512, stand_hours: 1 });
+    expect(items[1].workouts).toEqual([
+      expect.objectContaining({ uuid: "A", name: "Running", duration_minutes: 35, source_name: "Strava", energy_kcal: null }),
+    ]);
+  });
+
+  it("suggests unlinked workouts, longest first", () => {
+    const ws = [
+      { uuid: "short", duration_minutes: 12 },
+      { uuid: "linked", duration_minutes: 50 },
+      { uuid: "long", duration_minutes: 40 },
+    ];
+    expect(suggestableWorkouts(ws, "linked").map((x) => x.uuid)).toEqual(["long", "short"]);
   });
 });

@@ -5,6 +5,12 @@ import type { SessionLog, Status } from "@/lib/types";
 
 const DAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"];
 
+/** First/last ISO dates the heatmap shows (Monday `weeks-1` weeks ago → today). */
+export function heatmapRange(weeks: number, today = new Date()): { start: string; end: string } {
+  const cols = heatmapColumns([], weeks, today);
+  return { start: cols[0][0].date, end: isoOf(today) };
+}
+
 export function heatmapColumns(logs: SessionLog[], weeks: number, today = new Date()) {
   const statusByDate = new Map<string, Status>();
   for (const l of logs) if (l.status) statusByDate.set(l.session_date, l.status);
@@ -33,9 +39,12 @@ export function CalendarHeatmap({
   weeks = 12,
   selected,
   onSelect,
+  activityDates,
 }: {
   logs: SessionLog[];
   weeks?: number;
+  /** Unlogged days with Health activity that would credit a planned day (ringed). */
+  activityDates?: ReadonlySet<string>;
   selected: string | null;
   onSelect: (d: string) => void;
 }) {
@@ -64,8 +73,8 @@ export function CalendarHeatmap({
                   borderRadius: 3,
                   backgroundColor: cell.status ? STATUS_COLOR[cell.status] : COLORS.surface2,
                   opacity: cell.future ? 0.25 : 1,
-                  borderWidth: selected === cell.date ? 1.5 : 0,
-                  borderColor: COLORS.text,
+                  borderWidth: selected === cell.date ? 1.5 : !cell.status && activityDates?.has(cell.date) ? 1.5 : 0,
+                  borderColor: selected === cell.date ? COLORS.text : STATUS_COLOR.partial,
                 }}
               />
             ))}

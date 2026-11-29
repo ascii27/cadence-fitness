@@ -156,6 +156,19 @@ foreground. Bundle ID `com.ascii27.cadence`.
   no workout from another source that date; type mapping run→running, strength→functional strength,
   mobility→flexibility; end = now (today) or 12:00 local (past); PATCH the log with the UUID; edits
   delete and rewrite.
+* **Activity in (ASC-73):** steps, walking+running distance, Apple exercise minutes, active energy
+  (per-day statistics, so iPhone + Watch aren't double counted), stand hours, and workouts from other
+  apps. Same sync window as vitals; each day is replaced in `activity_days`. Permission version bump
+  re-asks once so existing users grant the new types. Sync failures are stored and shown on Today
+  and in Settings (no silent swallowing); a failed sync isn't debounced.
+  * **Counts:** a planned day with no typed log is credited `partial` for streaks and adherence when
+    Health has a workout ≥10 min or steps ≥ the user's step goal (`users.step_goal`, default 10k,
+    0 = off, set in Settings). Typed logs always win; rest-day activity is shown but never credited.
+  * **Shows:** Today (activity card; on an unlogged planned day a "Did this instead?" prompt opens Log
+    with that workout pre-linked — still confirm-first), History (ringed heatmap cells, day totals).
+  * **Eva:** not yet. No outbox event; `/api/state` stays logs-only, so Eva's adherence can differ
+    from the app's streak until a follow-up adds an `activity_logged` kind (needs a Jester
+    `cadence_event` change).
 
 ### 9. Builds
 
