@@ -1,0 +1,252 @@
+/**
+ * Pure HealthKit ↔ Cadence mapping. No native calls here, so it is unit-tested
+ * directly; `native.ts` feeds it plain objects.
+ */
+import { isoAddDays, isoOf, localDate } from "../format";
+import type { HealthMetrics, SessionLog, SessionType, VitalsImportItem } from "../types";
+
+// ---- Plain shapes (decoupled from the library's proxies) ----
+export interface PlainQuantity {
+  startDate: Date;
+  endDate: Date;
+  quantity: number;
+}
+
+export interface PlainBloodPressure {
+  startDate: Date;
+  endDate: Date;
+  systolic: number;
+  diastolic: number;
+}
+
+export interface PlainSleep {
+  startDate: Date;
+  endDate: Date;
+  /** HKCategoryValueSleepAnalysis */
+  value: number;
+}
+
+export interface PlainWorkout {
+  uuid: string;
+  activityType: number;
+  startDate: Date;
+  endDate: Date;
+  durationSeconds: number;
+  sourceBundleId: string;
+  sourceName: string;
+}
+
+// HKCategoryValueSleepAnalysis: 0 inBed, 1 asleepUnspecified, 2 awake, 3 core, 4 deep, 5 REM.
+const ASLEEP_VALUES = new Set([1, 3, 4, 5]);
+
+// HKWorkoutActivityType raw values.
+export const HK_ACTIVITY = {
+  functionalStrengthTraining: 20,
+  running: 37,
+  traditionalStrengthTraining: 50,
+  flexibility: 62,
+  walking: 52,
+  cycling: 13,
+  hiking: 24,
+  yoga: 57,
+  swimming: 46,
+  highIntensityIntervalTraining: 63,
+  mixedCardio: 73,
+  other: 3000,
+} as const;
+
+const ACTIVITY_NAMES: Record<number, string> = Object.fromEntries(
+  Object.entries(HK_ACTIVITY).map(([name, v]) => [v, name]),
+);
+
+export function activityName(type: number): string {
+  const raw = ACTIVITY_NAMES[type] ?? "workout";
+  return raw
+    .replace(/([A-Z])/g, " $1")
+    .replace(/^./, (c) => c.toUpperCase())
+    .trim();
+}
+
+/** Cadence session → Apple workout type. Rest/missed sessions aren't written. */
+export function workoutActivityFor(sessionType: SessionType | string): number | null {
+  switch (sessionType) {
+    case "run":
+      return HK_ACTIVITY.running;
+    case "strength":
+      return HK_ACTIVITY.functionalStrengthTraining;
+    case "mobility":
+      return HK_ACTIVITY.flexibility;
+    default:
+      return null;
+  }
+}
+
+// ---- Vitals in ----
+
+/** Dates to sync: last 14 days on first sync, else from the day before the last sync. */
+export function syncDates(lastSynced: string | null, today: string): string[] {
+  const start = lastSynced ? isoAddDays(lastSynced, -1) : isoAddDays(today, -13);
+  const floor = isoAddDays(today, -60); // never backfill more than this in one go
+  const dates: string[] = [];
+  for (let d = start < floor ? floor : start; d <= today; d = isoAddDays(d, 1)) dates.push(d);
+  return dates;
+}
+
+/** Latest sample per local calendar day (by end time). */
+export function latestPerDay<T extends { endDate: Date }>(samples: readonly T[]): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const s of samples) {
+    const day = isoOf(s.endDate);
+    const prev = out.get(day);
+    if (!prev || s.endDate.getTime() > prev.endDate.getTime()) out.set(day, s);
+  }
+  return out;
+}
+
+/**
+ * Asleep minutes for the night ending on `morning` (local date): asleep-stage
+ * samples within 18:00 the evening before → 18:00 that day, clipped to the
+ * window, with overlaps (e.g. Watch + iPhone both recording) counted once.
+ */
+export function sleepMinutesForMorning(samples: readonly PlainSleep[], morning: string): number | null {
+  const end = localDate(morning);
+  end.setHours(18, 0, 0, 0);
+  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+
+  const intervals = samples
+    .filter((s) => ASLEEP_VALUES.has(s.value))
+    .map((s) => [Math.max(s.startDate.getTime(), start.getTime()), Math.min(s.endDate.getTime(), end.getTime())])
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  if (intervals.length === 0) return null;
+
+  let total = 0;
+  let [curA, curB] = intervals[0];
+  for (const [a, b] of intervals.slice(1)) {
+    if (a <= curB) {
+      curB = Math.max(curB, b);
+    } else {
+      total += curB - curA;
+      [curA, curB] = [a, b];
+    }
+  }
+  total += curB - curA;
+  return Math.round(total / 60000);
+}
+
+export function buildVitalsImport(
+  dates: readonly string[],
+  weightsKg: readonly PlainQuantity[],
+  bloodPressure: readonly PlainBloodPressure[],
+  sleep: readonly PlainSleep[],
+): VitalsImportItem[] {
+  const weightByDay = latestPerDay(weightsKg);
+  const bpByDay = latestPerDay(bloodPressure);
+  const items: VitalsImportItem[] = [];
+  for (const date of dates) {
+    const item: VitalsImportItem = { entry_date: date };
+    const w = weightByDay.get(date);
+    if (w) item.weight_kg = Math.round(w.quantity * 10) / 10;
+    const bp = bpByDay.get(date);
+    if (bp) {
+      item.systolic = Math.round(bp.systolic);
+      item.diastolic = Math.round(bp.diastolic);
+    }
+    const mins = sleepMinutesForMorning(sleep, date);
+    if (mins != null && mins > 0) item.sleep_minutes = mins;
+    if (Object.keys(item).length > 1) items.push(item);
+  }
+  return items;
+}
+
+// ---- Workouts in ----
+
+/** Workouts not written by this app. */
+export function externalWorkouts(workouts: readonly PlainWorkout[], bundleId: string): PlainWorkout[] {
+  return workouts.filter((w) => w.sourceBundleId !== bundleId);
+}
+
+/** Local-day bounds [start, end) for a YYYY-MM-DD date. */
+export function dayBounds(date: string): { start: Date; end: Date } {
+  const start = localDate(date);
+  const end = localDate(isoAddDays(date, 1));
+  return { start, end };
+}
+
+export function workoutsOnDate(workouts: readonly PlainWorkout[], date: string): PlainWorkout[] {
+  return workouts.filter((w) => isoOf(w.startDate) === date);
+}
+
+export function durationMinutes(w: PlainWorkout): number {
+  return Math.max(1, Math.round(w.durationSeconds / 60));
+}
+
+export function toHealthMetrics(stats: {
+  avgHr?: number | null;
+  maxHr?: number | null;
+  energyKcal?: number | null;
+  hrvMs?: number | null;
+}): HealthMetrics {
+  const r = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? null : Math.round(n));
+  return {
+    avg_hr_bpm: r(stats.avgHr),
+    max_hr_bpm: r(stats.maxHr),
+    active_energy_kcal: r(stats.energyKcal),
+    hrv_ms: r(stats.hrvMs),
+  };
+}
+
+// ---- Sessions out ----
+
+/** When to place a written workout: ends now (today) or 12:00 local (past day). */
+export function workoutWindow(date: string, durationMin: number, now: Date = new Date()): { start: Date; end: Date } {
+  let end: Date;
+  if (date === isoOf(now)) {
+    end = now;
+  } else {
+    end = localDate(date);
+    end.setHours(12, 0, 0, 0);
+  }
+  return { start: new Date(end.getTime() - durationMin * 60000), end };
+}
+
+export type WriteDecision =
+  | { action: "none"; reason: string }
+  | { action: "write"; activityType: number }
+  | { action: "rewrite"; activityType: number; deleteUuid: string }
+  | { action: "delete"; deleteUuid: string };
+
+/**
+ * Decide what to do in Apple Health after a log save.
+ *
+ * - Logs linked to an imported Health workout (`source: healthkit`) are never
+ *   written — the workout is already there.
+ * - A log this app already wrote is rewritten when duration/status changed,
+ *   or its workout deleted when it no longer qualifies.
+ * - A new write happens only if Health has no workout from another source on
+ *   that date (guards against duplicating a Watch/Strava session the user
+ *   didn't link).
+ */
+export function decideSessionWrite(
+  log: Pick<SessionLog, "status" | "session_type" | "duration_minutes" | "source" | "healthkit_workout_id">,
+  previous: Pick<SessionLog, "status" | "duration_minutes"> | null,
+  externalWorkoutsThatDay: number,
+): WriteDecision {
+  if (log.source === "healthkit") return { action: "none", reason: "linked to a Health workout" };
+  const activityType = workoutActivityFor(log.session_type);
+  const qualifies =
+    (log.status === "completed" || log.status === "partial") &&
+    activityType != null &&
+    (log.duration_minutes ?? 0) > 0;
+
+  if (log.healthkit_workout_id) {
+    if (!qualifies) return { action: "delete", deleteUuid: log.healthkit_workout_id };
+    const changed =
+      !previous || previous.status !== log.status || previous.duration_minutes !== log.duration_minutes;
+    if (!changed) return { action: "none", reason: "already in Health" };
+    return { action: "rewrite", activityType: activityType!, deleteUuid: log.healthkit_workout_id };
+  }
+  if (!qualifies) return { action: "none", reason: "not a completed session" };
+  if (externalWorkoutsThatDay > 0) return { action: "none", reason: "Health already has a workout that day" };
+  return { action: "write", activityType: activityType! };
+}

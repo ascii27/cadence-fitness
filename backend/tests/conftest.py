@@ -9,6 +9,8 @@ _TMPDIR = tempfile.mkdtemp(prefix="cadence-test-")
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMPDIR}/test.db"
 os.environ["DEV_AUTH_BYPASS"] = "true"
 os.environ["ALLOWED_EMAILS"] = "test@example.com"
+os.environ["OWNER_EMAIL"] = "test@example.com"
+os.environ["APPLE_BUNDLE_ID"] = "com.ascii27.cadence"
 os.environ["EVA_APP_KEY"] = "test-eva-key"
 os.environ["SESSION_SECRET"] = "test-secret"
 os.environ["ENV"] = "dev"
@@ -35,7 +37,41 @@ def fresh_db():
         ensure_seed(db)
     finally:
         db.close()
+    from app.services import apple
+    from app.services.ratelimit import apple_limiter
+
+    apple.clear_cache()
+    apple_limiter.reset()
     yield
+
+
+@pytest.fixture
+def owner_id() -> str:
+    from app.services.users import get_owner
+
+    db = SessionLocal()
+    try:
+        return get_owner(db).user_id
+    finally:
+        db.close()
+
+
+def make_user_client(fresh: bool = True) -> TestClient:
+    """A client authenticated with a bearer token (no cookie). `fresh` → new user."""
+    c = TestClient(app)
+    r = c.post("/api/auth/dev-login", json={"fresh": fresh})
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+    c.cookies.clear()
+    c.headers["Authorization"] = f"Bearer {token}"
+    c.user = r.json()["user"]  # type: ignore[attr-defined]
+    return c
+
+
+@pytest.fixture
+def user_client() -> TestClient:
+    """A second, brand-new (non-coached, not onboarded) user."""
+    return make_user_client(fresh=True)
 
 
 @pytest.fixture

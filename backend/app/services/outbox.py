@@ -49,6 +49,7 @@ def workout_logged_payload(logentry: SessionLog) -> dict:
         "day_context": logentry.day_context,
         "variant": logentry.variant,
         "routine_version": logentry.routine_version,
+        "source": logentry.source or "manual",
         "health_metrics": logentry.health_metrics or {
             "avg_hr_bpm": None,
             "max_hr_bpm": None,
@@ -117,8 +118,20 @@ def routine_reverted_payload(from_version: int, to_version: int) -> dict:
 
 
 # ---- Enqueue ----
-def enqueue(db: Session, event_type: str, payload: dict) -> OutboxEvent:
-    event = OutboxEvent(event_type=event_type, payload=payload, status="pending")
+def enqueue(db: Session, user, event_type: str, payload: dict) -> OutboxEvent | None:
+    """Queue an event for Jester — only for Eva-coached users.
+
+    Non-coached users' data never leaves Cadence. The user's id rides inside
+    the (permissive) `data` object so Eva can tell accounts apart.
+    """
+    if user is None or not user.eva_coached:
+        return None
+    event = OutboxEvent(
+        user_id=user.user_id,
+        event_type=event_type,
+        payload={**payload, "user_id": user.user_id},
+        status="pending",
+    )
     db.add(event)
     db.flush()
     return event

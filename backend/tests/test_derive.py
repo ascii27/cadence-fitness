@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from app.db import SessionLocal
 from app.services.derive import derive_session, get_current_routine
+from app.services.users import get_owner
 
 
 def _routine():
     db = SessionLocal()
     try:
-        return get_current_routine(db)
+        return get_current_routine(db, get_owner(db).user_id)
     finally:
         db.close()
 

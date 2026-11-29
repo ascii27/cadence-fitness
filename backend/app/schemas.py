@@ -129,6 +129,7 @@ class SessionLogOut(BaseModel):
     routine_version: Optional[int] = None
     day_context: str = "normal"
     variant: Optional[str] = None
+    healthkit_workout_id: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -178,6 +179,10 @@ class LogCreateIn(BaseModel):
     notes: Optional[str] = None
     swap_reason: Optional[str] = None
     variant: Optional[Literal["primary", "fallback", "swapped"]] = None
+    # HealthKit link: set when the user accepts "Use workout from Health".
+    source: Optional[Literal["manual", "healthkit"]] = None
+    health_metrics: Optional[HealthMetrics] = None
+    healthkit_workout_id: Optional[str] = None
 
 
 class LogPatchIn(BaseModel):
@@ -187,6 +192,8 @@ class LogPatchIn(BaseModel):
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     notes: Optional[str] = None
     variant: Optional[Literal["primary", "fallback", "swapped"]] = None
+    # Set by the app after it writes this session to Apple Health (or null to unlink).
+    healthkit_workout_id: Optional[str] = None
 
 
 class LogSaveResult(BaseModel):
@@ -214,8 +221,77 @@ class StateOut(BaseModel):
     adherence_30d: dict[str, Any]
 
 
-class MeOut(BaseModel):
-    email: str
+# ---- Users / auth ----
+class UserOut(BaseModel):
+    user_id: str
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+    units_weight: Literal["kg", "lb"] = "kg"
+    units_distance: Literal["km", "mi"] = "km"
+    timezone: Optional[str] = None
+    onboarded: bool = False
+    eva_coached: bool = False
+
+    @classmethod
+    def from_user(cls, user) -> "UserOut":
+        return cls(
+            user_id=user.user_id,
+            email=user.email,
+            display_name=user.display_name,
+            units_weight=user.units_weight or "kg",
+            units_distance=user.units_distance or "km",
+            timezone=user.timezone,
+            onboarded=user.onboarded_at is not None,
+            eva_coached=bool(user.eva_coached),
+        )
+
+
+# Kept for the web app, which reads `email` from /api/auth/me.
+MeOut = UserOut
+
+
+class AppleAuthIn(BaseModel):
+    identity_token: str
+    full_name: Optional[str] = None  # Apple only sends this on first authorisation
+
+
+class DevLoginIn(BaseModel):
+    fresh: bool = False  # create a brand-new, not-yet-onboarded user
+
+
+class AuthOut(BaseModel):
+    token: str
+    user: UserOut
+
+
+class ProfilePatchIn(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=80)
+    units_weight: Optional[Literal["kg", "lb"]] = None
+    units_distance: Optional[Literal["km", "mi"]] = None
+    timezone: Optional[str] = None
+
+
+class OnboardingConstraints(BaseModel):
+    days_per_week: int = Field(ge=1, le=7)
+    minutes_per_session: int = Field(ge=5, le=240)
+    equipment: Literal["none", "dumbbells", "gym"] = "none"
+    protect: list[str] = Field(default_factory=list)
+
+
+class OnboardingIn(BaseModel):
+    display_name: str = Field(min_length=1, max_length=80)
+    units_weight: Literal["kg", "lb"] = "kg"
+    units_distance: Literal["km", "mi"] = "km"
+    timezone: Optional[str] = None
+    goals: list[str] = Field(min_length=1, max_length=3)
+    constraints: OnboardingConstraints
+
+
+class GoalsUserPatchIn(BaseModel):
+    """A user editing their own goals; constraints merge into existing keys."""
+
+    goals: Optional[list[str]] = Field(default=None, min_length=1, max_length=3)
+    constraints: Optional[dict[str, Any]] = None
 
 
 # ---- Vitals (daily health entries) ----
@@ -244,6 +320,26 @@ class HealthEntryOut(BaseModel):
     sleep_quality: Optional[int] = None
     notes: Optional[str] = None
     source: str = "manual"
+    field_sources: Optional[dict[str, str]] = None
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class VitalsImportItem(BaseModel):
+    """One day of Apple Health vitals. Out-of-range values are dropped server-side."""
+
+    entry_date: str
+    weight_kg: Optional[float] = None
+    systolic: Optional[int] = None
+    diastolic: Optional[int] = None
+    sleep_minutes: Optional[int] = None
+
+
+class VitalsImportIn(BaseModel):
+    entries: list[VitalsImportItem] = Field(max_length=400)
+
+
+class VitalsImportOut(BaseModel):
+    updated: list[str]  # dates whose stored values changed
+    entries: list[HealthEntryOut]

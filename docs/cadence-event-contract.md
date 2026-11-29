@@ -17,6 +17,11 @@ Every event is one Jester item of a **single type: `cadence_event`**. The specif
 
 ## 2. Delivery semantics (read this first)
 
+- **Multi-user (ASC-60).** Cadence now has several accounts. Every event's `data` carries
+  **`user_id`** — the Cadence account it is about. Only accounts with Eva coaching enabled
+  (`eva_coached`; today only Michael's) emit events at all. Scope every dedupe key below by
+  `user_id`, and pass the same `user_id` back on inbound calls (`?user_id=`; omitted = Michael).
+
 - **At-least-once.** Cadence uses a durable outbox with retries (up to 5 attempts, exponential
   backoff). **Duplicates are possible.** Eva must handle events idempotently — dedupe on the natural
   key for each kind (below), don't append blindly.
@@ -75,6 +80,8 @@ adherence signal and the most frequent event.
     "day_context": "normal",
     "variant": "primary",
     "routine_version": 1,
+    "source": "manual",
+    "user_id": "3b0d…",
     "health_metrics": { "avg_hr_bpm": null, "max_hr_bpm": null, "active_energy_kcal": null, "hrv_ms": null }
   }
 }
@@ -96,7 +103,9 @@ adherence signal and the most frequent event.
 | `day_context` | `normal`\|`office_day` | the user's day context. `office_day` = a disrupted/commute day where a minimum-viable **fallback** was offered |
 | `variant` | `primary`\|`fallback`\|`swapped`\|null | which session was actually done: the planned one, the office-day fallback, or a joint-pain mobility swap. A `fallback` completion is stored as `status="partial"` — **constrained adherence, not a miss** |
 | `routine_version` | int\|null | which routine version was active — tells Eva if its last change has "taken" |
-| `health_metrics` | object | **null in Phase 1**; populated in Phase 2 (HealthKit: HR, energy, HRV) |
+| `source` | `manual`\|`healthkit` | `healthkit` when the log was pre-filled from an Apple Health workout |
+| `user_id` | string | the Cadence account (see §2) |
+| `health_metrics` | object | populated when the log is linked to an Apple Health workout (`avg_hr_bpm`, `max_hr_bpm`, `active_energy_kcal`, `hrv_ms`; any may be null); all-null otherwise |
 
 **How Eva should act:**
 - **Joint longevity is the binding constraint.** `readiness == "joint_pain"` or `swap_reason ==
@@ -242,7 +251,8 @@ the user can re-save a day's vitals).
     "pulse": 58,
     "sleep_minutes": 445,
     "sleep_quality": 4,
-    "source": "manual"
+    "source": "manual",
+    "user_id": "3b0d…"
   }
 }
 ```
@@ -255,7 +265,8 @@ the user can re-save a day's vitals).
 | `pulse` | int \| null | resting pulse (bpm), if recorded on the BP cuff |
 | `sleep_minutes` | int \| null | total sleep length in minutes (UI enters h+m) |
 | `sleep_quality` | int \| null (1–5) | subjective sleep quality, higher = better |
-| `source` | string | `manual` (Phase 2 may add `healthkit`) |
+| `source` | `manual`\|`healthkit` | `healthkit` only when every recorded value came from Apple Health; typed values always win over imported ones |
+| `user_id` | string | the Cadence account (see §2) |
 
 **How Eva should act:** treat as **recovery / readiness context**, not adherence. Poor or short sleep
 (`sleep_minutes` low, `sleep_quality` low) alongside `readiness == "tired"` supports easing load;
@@ -275,6 +286,12 @@ directly at `https://cadence-fitness.exe.xyz`, authenticating with `Authorizatio
 | `PUT /api/routine` | Replace the routine (new version + `reason`). Auto-applies; user can revert within 7 days (→ may produce a `routine_reverted` event). |
 | `PATCH /api/goals` | Update goals / constraints. |
 | `GET /api/state` | **Catch-up / reconciliation.** Returns `routine_version`, `last_log_date`, and a 30-day adherence summary. Use this if events were missed or to confirm current state before acting. |
+
+Every call takes an optional **`?user_id=<id>`** (from the event's `data.user_id`). Without it the
+call targets the owner account (Michael), so existing calls behave exactly as before. A call for an
+account without Eva coaching enabled returns **403**; an unknown id returns **404**. Goals written
+during in-app onboarding include constraint keys `days_per_week`, `minutes_per_session`,
+`equipment` (`none|dumbbells|gym`) and `protect` (joints to protect).
 
 The `reason` string on `PUT /api/routine` is shown to the user in the app's "Eva adjusted your
 routine" banner — write it for a human.

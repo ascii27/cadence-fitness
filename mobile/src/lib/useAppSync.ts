@@ -1,0 +1,77 @@
+/**
+ * Connectivity + background work while signed in:
+ * - drains the offline queue on reconnect, on foreground and every 30s;
+ * - syncs vitals from Apple Health on launch/foreground (debounced in sync.ts).
+ */
+import NetInfo from "@react-native-community/netinfo";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { AppState } from "react-native";
+
+import { syncVitals } from "./healthkit/sync";
+import * as queue from "./offlineQueue";
+import { invalidateDays, sendQueued } from "./queries";
+
+export function useAppSync(enabled: boolean) {
+  const qc = useQueryClient();
+  const [online, setOnline] = useState(true);
+  const [pending, setPending] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+
+    const refresh = async () => {
+      const n = await queue.count();
+      if (!cancelled) setPending(n);
+    };
+
+    const drain = async () => {
+      if ((await queue.count()) > 0) {
+        const res = await queue.flush(sendQueued);
+        if (res.sent > 0) {
+          invalidateDays(qc);
+          qc.invalidateQueries({ queryKey: ["vitals"] });
+          qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+        }
+      }
+      await refresh();
+    };
+
+    const health = async () => {
+      try {
+        const res = await syncVitals();
+        if (res.updated.length) {
+          qc.invalidateQueries({ queryKey: ["vitals"] });
+          qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+        }
+      } catch {
+        /* Health unavailable or offline; try next foreground */
+      }
+    };
+
+    const unsubNet = NetInfo.addEventListener((state) => {
+      const up = state.isConnected !== false && state.isInternetReachable !== false;
+      setOnline(up);
+      if (up) void drain();
+    });
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") {
+        void drain();
+        void health();
+      }
+    });
+    void drain();
+    void health();
+    const interval = setInterval(() => void drain(), 30_000);
+
+    return () => {
+      cancelled = true;
+      unsubNet();
+      sub.remove();
+      clearInterval(interval);
+    };
+  }, [enabled, qc]);
+
+  return { online, pending };
+}

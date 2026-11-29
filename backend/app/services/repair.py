@@ -23,13 +23,24 @@ def repair_log_sessions(db: Session) -> int:
     since re-deriving an older routine's day from the current routine would
     itself be wrong. Returns the number of rows corrected.
     """
-    routine = get_current_routine(db)
+    from ..models import User
+
+    fixed = 0
+    for user_id in db.execute(select(User.user_id)).scalars().all():
+        fixed += _repair_user(db, user_id)
+    if fixed:
+        db.commit()
+    return fixed
+
+
+def _repair_user(db: Session, user_id: str) -> int:
+    routine = get_current_routine(db, user_id)
     if routine is None:
         return 0
     current_version = routine.version
 
     fixed = 0
-    for log in db.execute(select(SessionLog)).scalars():
+    for log in db.execute(select(SessionLog).where(SessionLog.user_id == user_id)).scalars():
         if log.routine_version not in (None, current_version):
             continue
         derived = derive_session(routine, log.day_of_week, log.readiness)
@@ -38,7 +49,4 @@ def repair_log_sessions(db: Session) -> int:
         log.session_type = derived.session_type
         log.label = derived.label
         fixed += 1
-
-    if fixed:
-        db.commit()
     return fixed

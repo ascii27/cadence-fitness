@@ -76,7 +76,7 @@ def test_milestone_enqueued_at_seven(auth_client, monkeypatch):
     import app.routers.sessions as sessions_mod
 
     fixed_today = date(2026, 6, 29)  # Monday
-    monkeypatch.setattr(sessions_mod, "today_date", lambda: fixed_today)
+    monkeypatch.setattr(sessions_mod, "today_for", lambda user: fixed_today)
 
     # 7 consecutive planned-day completions ending on Monday 2026-06-29.
     planned_dates = [

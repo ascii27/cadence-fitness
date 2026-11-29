@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_user
 from ..db import get_db
-from ..schemas import HealthEntryIn, HealthEntryOut
+from ..models import User
+from ..schemas import HealthEntryIn, HealthEntryOut, VitalsImportIn, VitalsImportOut
 from ..services import outbox, vitals
 
 router = APIRouter(prefix="/api/vitals", tags=["vitals"])
@@ -28,21 +29,44 @@ def _parse(date_str: str) -> str:
 
 @router.get("", response_model=list[HealthEntryOut])
 async def list_entries(
-    _: str = Depends(require_user),
+    user: User = Depends(require_user),
     db: Session = Depends(get_db),
     limit: int = Query(default=14, ge=1, le=200),
 ) -> list[HealthEntryOut]:
-    return [HealthEntryOut.model_validate(e) for e in vitals.recent_entries(db, limit)]
+    return [HealthEntryOut.model_validate(e) for e in vitals.recent_entries(db, user.user_id, limit)]
+
+
+@router.post("/import", response_model=VitalsImportOut)
+async def import_entries(
+    body: VitalsImportIn,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> VitalsImportOut:
+    """Merge Apple Health vitals. Manual values are never overwritten."""
+    updated: list[str] = []
+    touched = []
+    for item in body.entries:
+        iso = _parse(item.entry_date)
+        entry, changed = vitals.import_entry(db, user.user_id, iso, item.model_dump())
+        if entry is not None and changed:
+            updated.append(iso)
+            touched.append(entry)
+            outbox.enqueue(db, user, "health_logged", outbox.health_logged_payload(entry))
+    db.commit()
+    return VitalsImportOut(
+        updated=updated,
+        entries=[HealthEntryOut.model_validate(e) for e in touched],
+    )
 
 
 @router.get("/{entry_date}", response_model=HealthEntryOut | None)
 async def get_entry(
     entry_date: str,
-    _: str = Depends(require_user),
+    user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> HealthEntryOut | None:
     iso = _parse(entry_date)
-    entry = vitals.get_entry(db, iso)
+    entry = vitals.get_entry(db, user.user_id, iso)
     return HealthEntryOut.model_validate(entry) if entry else None
 
 
@@ -50,12 +74,12 @@ async def get_entry(
 async def save_entry(
     entry_date: str,
     body: HealthEntryIn,
-    _: str = Depends(require_user),
+    user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> HealthEntryOut:
     iso = _parse(entry_date)
-    entry = vitals.upsert_entry(db, iso, body.model_dump(exclude_unset=True))
-    outbox.enqueue(db, "health_logged", outbox.health_logged_payload(entry))
+    entry = vitals.upsert_entry(db, user.user_id, iso, body.model_dump(exclude_unset=True))
+    outbox.enqueue(db, user, "health_logged", outbox.health_logged_payload(entry))
     db.commit()
     db.refresh(entry)
     return HealthEntryOut.model_validate(entry)

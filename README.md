@@ -71,6 +71,7 @@ frontend/
     main.tsx App.tsx   root, routing, auth gate, shell
   public/sw.js         app-shell service worker
   tests/               Vitest (offline queue + components)
+mobile/                Expo iOS app (Sign in with Apple, HealthKit) — see mobile/README.md
 deploy/
   cadence.service      systemd unit
   deploy.sh            build SPA → bundle into backend → rsync to VM → restart → health check
@@ -169,7 +170,13 @@ All app endpoints require a signed-in session except `/api/health` (open) and th
 
 ## Auth model
 
-- **Web users** sign in with **Google OAuth**, restricted to `ALLOWED_EMAILS` (single-user). On
+- **App users** sign in with **Apple** (`POST /api/auth/apple`). The server verifies the identity token against
+  Apple's keys and issues an opaque bearer token (SHA-256 stored, 180-day sliding expiry). Sign-up is open,
+  and every user's data is isolated. The pre-existing data belongs to the *owner* user, claimed by the Apple ID whose
+  email matches `OWNER_EMAIL`. `python -m app.cli list-users | set-coached | claim-owner` manage users.
+- **Eva** is per user and flag-gated (`eva_coached`, on for the owner only). Eva's calls default to the owner
+  and can target another coached user with `?user_id=`.
+- **Web users** (legacy, until the web app is retired) sign in with **Google OAuth**, restricted to `ALLOWED_EMAILS` (single-user). On
   success a signed, HttpOnly session cookie is set. Because the URL is public, the dev-login bypass is
   disabled in prod (`DEV_AUTH_BYPASS=false`).
 - **Eva** authenticates inbound calls with `Authorization: Bearer {EVA_APP_KEY}`.

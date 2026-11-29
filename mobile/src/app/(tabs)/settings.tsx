@@ -1,0 +1,137 @@
+import Constants from "expo-constants";
+import { Link } from "expo-router";
+import * as Updates from "expo-updates";
+import { useCallback, useEffect, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { Button, Card, Choice, ErrorText, Eyebrow, H1, Screen } from "@/components/ui";
+import { useAuth } from "@/lib/auth";
+import { COLORS } from "@/lib/format";
+import { available as healthAvailable } from "@/lib/healthkit/native";
+import { connect, isConnected, lastSyncAt, syncVitals } from "@/lib/healthkit/sync";
+import { useUpdateProfile } from "@/lib/queries";
+
+function HealthCard() {
+  const qc = useQueryClient();
+  const [connected, setConnected] = useState(false);
+  const [last, setLast] = useState<Date | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([isConnected(), lastSyncAt()]).then(([c, l]) => {
+      if (cancelled) return;
+      setConnected(c);
+      setLast(l);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tick]);
+
+  async function run() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      if (!connected && !(await connect())) {
+        setMsg("Apple Health permission wasn't granted.");
+        return;
+      }
+      const res = await syncVitals({ force: true });
+      qc.invalidateQueries({ queryKey: ["vitals"] });
+      qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+      setMsg(res.updated.length ? `Updated ${res.updated.length} day(s).` : "Up to date.");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Sync failed");
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  if (!healthAvailable()) {
+    return (
+      <Card>
+        <Eyebrow>Apple Health</Eyebrow>
+        <Text className="mt-2 text-sm text-muted">Not available on this device.</Text>
+      </Card>
+    );
+  }
+  return (
+    <Card className="gap-3">
+      <Eyebrow>Apple Health</Eyebrow>
+      <Text className="text-sm text-muted">
+        {connected
+          ? `Connected · last sync ${last ? last.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never"}`
+          : "Read vitals and workouts from Health, and save sessions as workouts."}
+      </Text>
+      <Button title={connected ? "Sync with Health" : "Connect Apple Health"} variant="secondary" loading={busy} onPress={run} />
+      {msg && <Text className="text-sm text-faint">{msg}</Text>}
+    </Card>
+  );
+}
+
+export default function SettingsScreen() {
+  const { user, setUser, signOut } = useAuth();
+  const profile = useUpdateProfile(setUser);
+  const version = Constants.expoConfig?.version ?? "—";
+
+  return (
+    <Screen>
+      <H1>Settings</H1>
+      <Card>
+        <Eyebrow>Account</Eyebrow>
+        <Text className="mt-2 text-lg font-medium text-text">{user?.display_name || "—"}</Text>
+        <Text className="text-sm text-faint">{user?.email ?? "Signed in with Apple"}</Text>
+        {user?.eva_coached && <Text className="mt-2 text-xs text-sky">Coached by Eva</Text>}
+      </Card>
+
+      <Card className="gap-3">
+        <Eyebrow>Units</Eyebrow>
+        <View className="flex-row gap-2">
+          {(["kg", "lb"] as const).map((u) => (
+            <Choice key={u} label={u} active={user?.units_weight === u} disabled={profile.isPending} onPress={() => profile.mutate({ units_weight: u })} />
+          ))}
+        </View>
+        <View className="flex-row gap-2">
+          {(["km", "mi"] as const).map((u) => (
+            <Choice key={u} label={u} active={user?.units_distance === u} disabled={profile.isPending} onPress={() => profile.mutate({ units_distance: u })} />
+          ))}
+        </View>
+        {profile.isError && <ErrorText>Couldn't save.</ErrorText>}
+      </Card>
+
+      <Link href="/goals" asChild>
+        <Pressable className="flex-row items-center justify-between rounded-card border border-line bg-surface p-5">
+          <View>
+            <Text className="font-medium text-text">Goals & routine</Text>
+            <Text className="text-sm text-faint">Your goals, constraints and this week's plan</Text>
+          </View>
+          <Text className="text-ember">›</Text>
+        </Pressable>
+      </Link>
+
+      <HealthCard />
+
+      <Card>
+        <Eyebrow>About</Eyebrow>
+        <Text className="mt-2 text-sm text-muted">
+          Logs are saved on your phone first and sync when you're online.
+          {user?.eva_coached ? " Your routine is tuned by Eva." : ""}
+        </Text>
+        <Text className="mt-3 font-mono text-xs text-faint">
+          v{version} · {Updates.channel ?? "dev"} · {Updates.isEmbeddedLaunch ? "embedded" : (Updates.updateId?.slice(0, 8) ?? "")}
+        </Text>
+      </Card>
+
+      <Button title="Sign out" variant="secondary" onPress={() => void signOut()} />
+      <Text className="text-center text-xs" style={{ color: COLORS.faint }}>
+        Signing out clears this phone's Cadence data (unsynced changes too).
+      </Text>
+    </Screen>
+  );
+}

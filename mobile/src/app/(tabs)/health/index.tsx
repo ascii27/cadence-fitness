@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+
+import { Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
+import { RecentVitals, VitalsForm } from "@/components/vitals";
+import { useAuth } from "@/lib/auth";
+import { isoAddDays, relativeDayWord, shortDate, todayISO } from "@/lib/format";
+import { useVitals } from "@/lib/queries";
+
+export default function HealthScreen() {
+  const { user } = useAuth();
+  const unit = user?.units_weight ?? "kg";
+  const today = todayISO();
+  const [date, setDate] = useState(today);
+  const day = useVitals(date);
+  const arrow = "h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2";
+
+  return (
+    <Screen>
+      <View className="flex-row items-center justify-between">
+        <View>
+          <Eyebrow>Daily vitals</Eyebrow>
+          <H1 className="mt-1">Health</H1>
+        </View>
+        <View className="flex-row items-center gap-1">
+          <Pressable accessibilityLabel="previous day" onPress={() => setDate((d) => isoAddDays(d, -1))} className={arrow}>
+            <Text className="text-muted">‹</Text>
+          </Pressable>
+          <Text className="min-w-[92px] text-center font-mono text-sm text-muted">
+            {relativeDayWord(date)} <Text className="text-faint">{shortDate(date)}</Text>
+          </Text>
+          <Pressable
+            accessibilityLabel="next day"
+            disabled={date >= today}
+            onPress={() => setDate((d) => isoAddDays(d, 1))}
+            className={`${arrow} ${date >= today ? "opacity-30" : ""}`}
+          >
+            <Text className="text-muted">›</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Section: Vitals. (A Food section will slot in below as its own screen.) */}
+      {day.isLoading ? <Skeleton height={380} /> : <VitalsForm key={`${date}-${unit}`} date={date} existing={day.data ?? null} unit={unit} />}
+      <RecentVitals activeDate={date} onSelect={setDate} unit={unit} />
+    </Screen>
+  );
+}

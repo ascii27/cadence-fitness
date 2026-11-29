@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Cadence",
+    "slug": "cadence-fitness",
+    "scheme": "cadence",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0b0d",
+    "platforms": [
+      "ios"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.ascii27.cadence",
+      "supportsTablet": false,
+      "usesAppleSignIn": true,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {}
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-localization",
+      "expo-apple-authentication",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "Cadence reads your weight, blood pressure, sleep and workouts so your vitals and session logs fill themselves in.",
+          "NSHealthUpdateUsageDescription": "Cadence saves the sessions you log as workouts in Apple Health.",
+          "background": false
+        }
+      ],
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "84568026-91d2-4613-8943-7c5e399732df"
+      }
+    },
+    "owner": "ascii27",
+    "updates": {
+      "url": "https://u.expo.dev/84568026-91d2-4613-8943-7c5e399732df"
+    },
+    "android": {}
+  }
+}
