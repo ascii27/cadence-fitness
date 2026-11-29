@@ -93,7 +93,12 @@ def require_user(
 
 
 def require_eva(request: Request, settings: Settings = Depends(get_settings)) -> bool:
-    """Validate the Eva bearer key on inbound integration endpoints."""
+    """Validate the Eva bearer key on inbound integration endpoints.
+
+    No key configured → 503: the Eva routes are closed, never open.
+    """
+    if not settings.eva_app_key:
+        raise HTTPException(status_code=503, detail="Eva access is not configured")
     if not _is_eva(_bearer(request), settings):
         raise _unauthorized("Invalid Eva key")
     return True
