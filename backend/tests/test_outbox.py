@@ -9,9 +9,11 @@ from app.services import outbox
 
 
 def _enqueue(payload_type="workout_logged"):
+    from app.services.users import get_owner
+
     db = SessionLocal()
     try:
-        outbox.enqueue(db, payload_type, {"hello": "world"})
+        outbox.enqueue(db, get_owner(db), payload_type, {"hello": "world"})
         db.commit()
     finally:
         db.close()
@@ -40,7 +42,8 @@ async def test_drain_success(monkeypatch):
     item_type, body = sent[0]
     assert item_type == "cadence_event"
     assert body["event_type"] == "workout_logged"
-    assert body["data"] == {"hello": "world"}
+    assert body["data"]["hello"] == "world"
+    assert body["data"]["user_id"]  # which account the event is about
     assert "occurred_at" in body
 
 

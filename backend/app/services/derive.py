@@ -19,9 +19,9 @@ def day_of_week_for(d: date) -> str:
     return d.strftime("%A").lower()
 
 
-def get_current_routine(db: Session) -> Routine | None:
+def get_current_routine(db: Session, user_id: str) -> Routine | None:
     return db.execute(
-        select(Routine).where(Routine.is_current.is_(True))
+        select(Routine).where(Routine.user_id == user_id, Routine.is_current.is_(True))
     ).scalars().first()
 
 

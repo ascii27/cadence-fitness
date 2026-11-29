@@ -1,9 +1,9 @@
-"""Database engine, session factory, and schema creation."""
+"""Database engine, session factory, schema creation and startup migration."""
 from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -24,36 +24,99 @@ engine = _make_engine(get_settings().database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, class_=Session)
 
 
-def create_all() -> None:
+def create_all(eng=None) -> None:
     # Import models so they are registered on Base.metadata before create_all.
     from . import models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=eng or engine)
 
 
 # Columns added after the initial deploy. `create_all` creates missing tables
 # but never alters existing ones, so an already-deployed SQLite DB needs these
 # added by hand. Idempotent and safe to run on every startup.
+_USER_FK = "VARCHAR REFERENCES users(user_id)"
 _ADDED_COLUMNS = {
     "session_logs": {
         "day_context": "VARCHAR DEFAULT 'normal'",
         "variant": "VARCHAR",
+        "user_id": _USER_FK,
+        "healthkit_workout_id": "VARCHAR",
     },
+    "routines": {"user_id": _USER_FK},
+    "session_delays": {"user_id": _USER_FK},
+    "health_entries": {"user_id": _USER_FK, "field_sources": "JSON"},
+    "outbox_events": {"user_id": _USER_FK},
+    "goals": {"user_id": _USER_FK},
 }
+
+# Indexes that create_all makes for fresh tables but an existing table lacks.
+# Names match SQLAlchemy's so fresh and migrated DBs end up identical.
+_ADDED_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS ix_session_logs_user_id ON session_logs (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_routines_user_id ON routines (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_session_delays_user_id ON session_delays (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_health_entries_user_id ON health_entries (user_id)",
+    "CREATE INDEX IF NOT EXISTS ix_outbox_events_user_id ON outbox_events (user_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_goals_user_id ON goals (user_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_health_entries_user_date ON health_entries (user_id, entry_date)",
+]
+
+
+def _table_exists(conn, table: str) -> bool:
+    row = conn.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:t"), {"t": table}
+    ).first()
+    return row is not None
 
 
 def ensure_columns(eng=None) -> None:
-    from sqlalchemy import text
-
     eng = eng or engine
     if eng.dialect.name != "sqlite":  # only SQLite has no migration framework here
         return
     with eng.begin() as conn:
         for table, cols in _ADDED_COLUMNS.items():
+            if not _table_exists(conn, table):
+                continue
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
             for name, ddl in cols.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def ensure_indexes(eng=None) -> None:
+    """Swap single-user uniqueness for per-user uniqueness. Idempotent.
+
+    The single-user schema made `health_entries.entry_date` globally unique
+    (index `ix_health_entries_entry_date`); per-user it is unique per
+    (user_id, entry_date), so the old unique index is replaced by a plain one.
+    """
+    eng = eng or engine
+    if eng.dialect.name != "sqlite":
+        return
+    with eng.begin() as conn:
+        if not _table_exists(conn, "health_entries"):
+            return
+        for row in conn.execute(text("PRAGMA index_list(health_entries)")).all():
+            name, unique = row[1], row[2]
+            if name == "ix_health_entries_entry_date" and unique:
+                conn.execute(text("DROP INDEX ix_health_entries_entry_date"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_health_entries_entry_date ON health_entries (entry_date)")
+        )
+        for ddl in _ADDED_INDEXES:
+            conn.execute(text(ddl))
+
+
+def migrate(eng=None) -> None:
+    """Bring any DB (fresh or single-user Phase 1) to the current schema.
+
+    Data ownership (assigning ownerless rows to the owner user) is done by
+    `services.users.ensure_owner`, which needs the ORM.
+    """
+    eng = eng or engine
+    create_all(eng)
+    ensure_columns(eng)
+    ensure_indexes(eng)
 
 
 def get_db() -> Iterator[Session]:

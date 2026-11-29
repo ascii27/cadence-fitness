@@ -24,6 +24,17 @@ class Settings(BaseSettings):
     # When true, /api/auth/dev-login issues a session without Google (dev/tests only).
     dev_auth_bypass: bool = True
 
+    # Multi-user / Sign in with Apple
+    # Email of the migrated single-user owner (Michael). An Apple sign-in whose
+    # token email matches claims the owner record and its history.
+    owner_email: str = ""
+    # Audience of Apple identity tokens: the iOS app's bundle id.
+    apple_bundle_id: str = "com.ascii27.cadence"
+    apple_jwks_url: str = "https://appleid.apple.com/auth/keys"
+    api_token_ttl_days: int = 180
+    # Sign-in attempts allowed per IP per minute on /api/auth/apple.
+    apple_auth_rate_per_minute: int = 20
+
     # Eva inbound
     eva_app_key: str = "eva-dev-key"
 

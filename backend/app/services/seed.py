@@ -1,10 +1,8 @@
 """Seed data: the PRD §6 routine and default goals, loaded on first run."""
 from __future__ import annotations
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Goals, Routine
 
 DAYS_ORDER = [
     "monday",
@@ -117,28 +115,9 @@ SEED_CONSTRAINTS = {
 
 
 def ensure_seed(db: Session) -> None:
-    """Load the seed routine and goals if none exist yet."""
-    has_routine = db.execute(select(Routine.routine_id).limit(1)).first()
-    if not has_routine:
-        db.add(
-            Routine(
-                version=1,
-                source="seed",
-                reason="Initial seed routine",
-                days=SEED_DAYS,
-                is_current=True,
-                acknowledged=True,
-            )
-        )
+    """Startup data bootstrap: ensure the owner user exists, owns all legacy
+    (ownerless) rows, and has a routine + goals. Each other user is seeded when
+    they are created (`services.users.create_user`)."""
+    from .users import ensure_owner
 
-    has_goals = db.execute(select(Goals.id).limit(1)).first()
-    if not has_goals:
-        db.add(
-            Goals(
-                id=1,
-                goals=SEED_GOALS,
-                constraints=SEED_CONSTRAINTS,
-                updated_by="seed",
-            )
-        )
-    db.commit()
+    ensure_owner(db)

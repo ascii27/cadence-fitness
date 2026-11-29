@@ -12,8 +12,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth
 from .config import get_settings
-from .db import SessionLocal, create_all, ensure_columns
-from .routers import adherence, exercises, goals, health, routines, sessions, state, vitals
+from .db import SessionLocal, migrate
+from .routers import adherence, exercises, goals, health, me, routines, sessions, state, vitals
 from .services import outbox
 from .services.repair import repair_log_sessions
 from .services.seed import ensure_seed
@@ -24,10 +24,10 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    create_all()
-    ensure_columns()  # add post-deploy columns to an existing DB (idempotent)
+    migrate()  # schema: new tables/columns/indexes (idempotent)
     db = SessionLocal()
     try:
+        # Owner user + assign legacy single-user rows to it + seed (idempotent).
         ensure_seed(db)
         # Self-heal logs whose type/label were corrupted by the old
         # past-logging bug. Idempotent: a no-op once everything is correct.
@@ -68,6 +68,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(me.router)
     app.include_router(routines.router)
     app.include_router(goals.router)
     app.include_router(sessions.router)

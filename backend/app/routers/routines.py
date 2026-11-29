@@ -7,9 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_eva, require_user
+from ..auth import eva_target_user, require_user
 from ..db import get_db
-from ..models import Routine, utcnow
+from ..models import Routine, User, utcnow
 from ..schemas import RoutineOut, RoutineReplaceIn
 from ..services import outbox
 from ..services.derive import get_current_routine
@@ -37,22 +37,24 @@ def to_out(routine: Routine) -> RoutineOut:
 
 
 @router.get("/current", response_model=RoutineOut)
-async def current(_: str = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
-    routine = get_current_routine(db)
+async def current(user: User = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
+    routine = get_current_routine(db, user.user_id)
     if routine is None:
         raise HTTPException(status_code=404, detail="No routine")
     return to_out(routine)
 
 
 @router.get("/history", response_model=list[RoutineOut])
-async def history(_: str = Depends(require_user), db: Session = Depends(get_db)) -> list[RoutineOut]:
-    rows = db.execute(select(Routine).order_by(Routine.version.desc())).scalars().all()
+async def history(user: User = Depends(require_user), db: Session = Depends(get_db)) -> list[RoutineOut]:
+    rows = db.execute(
+        select(Routine).where(Routine.user_id == user.user_id).order_by(Routine.version.desc())
+    ).scalars().all()
     return [to_out(r) for r in rows]
 
 
 @router.post("/acknowledge", response_model=RoutineOut)
-async def acknowledge(_: str = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
-    routine = get_current_routine(db)
+async def acknowledge(user: User = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
+    routine = get_current_routine(db, user.user_id)
     if routine is None:
         raise HTTPException(status_code=404, detail="No routine")
     routine.acknowledged = True
@@ -62,15 +64,15 @@ async def acknowledge(_: str = Depends(require_user), db: Session = Depends(get_
 
 
 @router.post("/revert", response_model=RoutineOut)
-async def revert(_: str = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
-    current_routine = get_current_routine(db)
+async def revert(user: User = Depends(require_user), db: Session = Depends(get_db)) -> RoutineOut:
+    current_routine = get_current_routine(db, user.user_id)
     if current_routine is None:
         raise HTTPException(status_code=404, detail="No routine")
     if current_routine.eva_applied_at and (utcnow() - current_routine.eva_applied_at) > REVERT_WINDOW:
         raise HTTPException(status_code=409, detail="Revert window has passed")
     previous = db.execute(
         select(Routine)
-        .where(Routine.version < current_routine.version)
+        .where(Routine.user_id == user.user_id, Routine.version < current_routine.version)
         .order_by(Routine.version.desc())
     ).scalars().first()
     if previous is None:
@@ -81,6 +83,7 @@ async def revert(_: str = Depends(require_user), db: Session = Depends(get_db)) 
     previous.is_current = True
     outbox.enqueue(
         db,
+        user,
         "routine_reverted",
         outbox.routine_reverted_payload(current_routine.version, previous.version),
     )
@@ -93,15 +96,20 @@ async def revert(_: str = Depends(require_user), db: Session = Depends(get_db)) 
 @router.put("/", response_model=RoutineOut)
 async def replace(
     body: RoutineReplaceIn,
-    _: bool = Depends(require_eva),
+    user: User = Depends(eva_target_user),
     db: Session = Depends(get_db),
 ) -> RoutineOut:
-    max_version = db.execute(select(Routine.version).order_by(Routine.version.desc())).scalars().first() or 0
+    max_version = db.execute(
+        select(Routine.version)
+        .where(Routine.user_id == user.user_id)
+        .order_by(Routine.version.desc())
+    ).scalars().first() or 0
     # Demote the existing current routine.
-    existing = get_current_routine(db)
+    existing = get_current_routine(db, user.user_id)
     if existing is not None:
         existing.is_current = False
     new = Routine(
+        user_id=user.user_id,
         version=max_version + 1,
         source="eva",
         reason=body.reason,

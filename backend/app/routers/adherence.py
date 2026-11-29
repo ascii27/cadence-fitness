@@ -7,23 +7,24 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_user
 from ..db import get_db
-from ..models import SessionLog
+from ..models import SessionLog, User
 from ..schemas import AdherenceOut, WeeklySummary
 from ..services import delays, streaks
-from ..services.derive import get_current_routine, today_date
+from ..services.derive import get_current_routine
+from ..services.users import today_for
 
 router = APIRouter(prefix="/api/adherence", tags=["adherence"])
 
 
 @router.get("", response_model=AdherenceOut)
-async def adherence(_: str = Depends(require_user), db: Session = Depends(get_db)) -> AdherenceOut:
-    routine = get_current_routine(db)
-    logs = db.execute(select(SessionLog)).scalars().all()
+async def adherence(user: User = Depends(require_user), db: Session = Depends(get_db)) -> AdherenceOut:
+    routine = get_current_routine(db, user.user_id)
+    logs = db.execute(select(SessionLog).where(SessionLog.user_id == user.user_id)).scalars().all()
     planned = streaks.planned_days(routine)
     statuses = streaks.status_by_date(logs)
-    today = today_date()
-    excused = delays.excused_dates(db)
-    extra_planned = delays.extra_planned_dates(db)
+    today = today_for(user)
+    excused = delays.excused_dates(db, user.user_id)
+    extra_planned = delays.extra_planned_dates(db, user.user_id)
 
     current = streaks.compute_current_streak(
         planned, statuses, today, excused=excused, extra_planned=extra_planned

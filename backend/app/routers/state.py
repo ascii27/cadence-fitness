@@ -7,23 +7,24 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_eva
+from ..auth import eva_target_user
 from ..db import get_db
-from ..models import SessionLog
+from ..models import SessionLog, User
 from ..schemas import StateOut
 from ..services import streaks
-from ..services.derive import get_current_routine, today_date
+from ..services.derive import get_current_routine
+from ..services.users import today_for
 
 router = APIRouter(prefix="/api/state", tags=["state"])
 
 
 @router.get("", response_model=StateOut)
-async def state(_: bool = Depends(require_eva), db: Session = Depends(get_db)) -> StateOut:
-    routine = get_current_routine(db)
-    logs = db.execute(select(SessionLog)).scalars().all()
+async def state(user: User = Depends(eva_target_user), db: Session = Depends(get_db)) -> StateOut:
+    routine = get_current_routine(db, user.user_id)
+    logs = db.execute(select(SessionLog).where(SessionLog.user_id == user.user_id)).scalars().all()
     planned = streaks.planned_days(routine)
     statuses = streaks.status_by_date(logs)
-    today = today_date()
+    today = today_for(user)
 
     last_log_date = max((log.session_date for log in logs), default=None)
 

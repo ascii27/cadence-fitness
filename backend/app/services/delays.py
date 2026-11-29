@@ -38,9 +38,11 @@ def _iso(d: date) -> str:
     return d.isoformat()
 
 
-def active_delays(db: Session) -> list[SessionDelay]:
+def active_delays(db: Session, user_id: str) -> list[SessionDelay]:
     return db.execute(
-        select(SessionDelay).where(SessionDelay.reverted_at.is_(None))
+        select(SessionDelay).where(
+            SessionDelay.user_id == user_id, SessionDelay.reverted_at.is_(None)
+        )
     ).scalars().all()
 
 
@@ -50,11 +52,11 @@ def _rest_session(dow: str, version: int | None) -> DerivedSession:
     )
 
 
-def resolve_day(db: Session, d: date, routine, readiness, day_context=None):
+def resolve_day(db: Session, user_id: str, d: date, routine, readiness, day_context=None):
     """Return (session, DelayInfo|None) for a date, applying any active delay."""
     iso = _iso(d)
     version = routine.version if routine else None
-    for dl in active_delays(db):
+    for dl in active_delays(db, user_id):
         if dl.to_date == iso:
             src = date.fromisoformat(dl.from_date)
             session = derive_session(routine, day_of_week_for(src), readiness, day_context)
@@ -66,16 +68,16 @@ def resolve_day(db: Session, d: date, routine, readiness, day_context=None):
     return derive_session(routine, day_of_week_for(d), readiness, day_context), None
 
 
-def _involved_dates(db: Session) -> set[str]:
+def _involved_dates(db: Session, user_id: str) -> set[str]:
     dates: set[str] = set()
-    for dl in active_delays(db):
+    for dl in active_delays(db, user_id):
         dates.add(dl.from_date)
         dates.add(dl.to_date)
     return dates
 
 
 def _ineligible_reason(
-    db: Session, d: date, today, has_log: bool, routine
+    db: Session, user_id: str, d: date, today, has_log: bool, routine
 ) -> str | None:
     if routine is None:
         return "No active routine"
@@ -83,7 +85,7 @@ def _ineligible_reason(
         return "Past days can't be delayed"
     if derive_session(routine, day_of_week_for(d)).is_rest:
         return "Rest days can't be delayed"
-    involved = _involved_dates(db)
+    involved = _involved_dates(db, user_id)
     if _iso(d) in involved:
         return "This session is already part of a delay"
     if _iso(d + timedelta(days=1)) in involved:
@@ -93,24 +95,26 @@ def _ineligible_reason(
     return None
 
 
-def can_delay(db: Session, d: date, today=None, has_log: bool = False, routine=None) -> bool:
-    return _ineligible_reason(db, d, today, has_log, routine) is None
+def can_delay(
+    db: Session, user_id: str, d: date, today=None, has_log: bool = False, routine=None
+) -> bool:
+    return _ineligible_reason(db, user_id, d, today, has_log, routine) is None
 
 
-def excused_dates(db: Session) -> set[str]:
+def excused_dates(db: Session, user_id: str) -> set[str]:
     """Source dates of active delays — excused (rest) for streak purposes."""
-    return {dl.from_date for dl in active_delays(db)}
+    return {dl.from_date for dl in active_delays(db, user_id)}
 
 
-def extra_planned_dates(db: Session) -> set[str]:
+def extra_planned_dates(db: Session, user_id: str) -> set[str]:
     """Target dates of active delays — count as planned workout days."""
-    return {dl.to_date for dl in active_delays(db)}
+    return {dl.to_date for dl in active_delays(db, user_id)}
 
 
-def revert_delay(db: Session, delay_id: str) -> SessionDelay:
+def revert_delay(db: Session, user_id: str, delay_id: str) -> SessionDelay:
     """Soft-delete an active delay, restoring both days. Does not commit."""
     dl = db.get(SessionDelay, delay_id)
-    if dl is None or dl.reverted_at is not None:
+    if dl is None or dl.user_id != user_id or dl.reverted_at is not None:
         raise DelayNotFound(delay_id)
     dl.reverted_at = utcnow()
     db.flush()
@@ -118,16 +122,23 @@ def revert_delay(db: Session, delay_id: str) -> SessionDelay:
 
 
 def create_delay(
-    db: Session, d: date, routine, readiness=None, today=None, has_log: bool = False
+    db: Session,
+    user_id: str,
+    d: date,
+    routine,
+    readiness=None,
+    today=None,
+    has_log: bool = False,
 ) -> SessionDelay:
     """Insert a delay moving date `d`'s session to `d+1`. Validates; does not commit."""
-    reason = _ineligible_reason(db, d, today, has_log, routine)
+    reason = _ineligible_reason(db, user_id, d, today, has_log, routine)
     if reason is not None:
         raise DelayNotAllowed(reason)
     to_d = d + timedelta(days=1)
     moved = derive_session(routine, day_of_week_for(d), readiness)
     negated = derive_session(routine, day_of_week_for(to_d), None)
     delay = SessionDelay(
+        user_id=user_id,
         from_date=_iso(d),
         to_date=_iso(to_d),
         session_type=moved.session_type,
