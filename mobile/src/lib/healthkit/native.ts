@@ -24,9 +24,10 @@ import { toHealthMetrics } from "./mapping";
 
 type WorkoutProxy = Awaited<ReturnType<typeof queryWorkoutSamples>>[number];
 
-const READ = [
+// Apple rejects authorization requests for correlation types (NSInvalidArgumentException);
+// permission for blood-pressure correlations comes from the systolic + diastolic types.
+export const READ = [
   "HKQuantityTypeIdentifierBodyMass",
-  "HKCorrelationTypeIdentifierBloodPressure",
   "HKQuantityTypeIdentifierBloodPressureSystolic",
   "HKQuantityTypeIdentifierBloodPressureDiastolic",
   "HKCategoryTypeIdentifierSleepAnalysis",
@@ -39,7 +40,7 @@ const READ = [
   "HKCharacteristicTypeIdentifierBiologicalSex",
 ] as const;
 
-const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
+export const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
 
 export function available(): boolean {
   if (Platform.OS !== "ios") return false;
