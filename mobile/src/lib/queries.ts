@@ -6,6 +6,7 @@ import { todayISO } from "./format";
 import { mirrorSessionToHealth } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import type {
+  ActivityDay,
   Adherence,
   CatalogExercise,
   DayContext,
@@ -14,6 +15,7 @@ import type {
   HealthEntryInput,
   LogCreate,
   LogSaveResult,
+  MetricsDay,
   OnboardingInput,
   Readiness,
   Routine,
@@ -67,6 +69,20 @@ export function useHistory(sessionType?: string, limit = 200) {
       if (sessionType) params.push(`session_type=${encodeURIComponent(sessionType)}`);
       return api.get<SessionLog[]>(`/api/sessions?${params.join("&")}`);
     },
+  });
+}
+
+export function useActivityRange(start: string, end: string) {
+  return useQuery({
+    queryKey: ["activity", start, end],
+    queryFn: () => api.get<ActivityDay[]>(`/api/activity?start=${start}&end=${end}`),
+  });
+}
+
+export function useHealthMetrics(date: string) {
+  return useQuery({
+    queryKey: ["health-metrics", date],
+    queryFn: () => api.get<MetricsDay>(`/api/health-metrics/${date}`),
   });
 }
 
@@ -204,10 +220,18 @@ export function useSaveGoals() {
 }
 
 export function useUpdateProfile(onUser: (u: User) => void) {
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Partial<Pick<User, "display_name" | "units_weight" | "units_distance" | "timezone">>) =>
+    mutationFn: (body: Partial<Pick<User, "display_name" | "units_weight" | "units_distance" | "timezone" | "step_goal">>) =>
       api.patch<User>("/api/me/profile", body),
-    onSuccess: onUser,
+    onSuccess: (u, body) => {
+      onUser(u);
+      // The step goal decides which days activity credits.
+      if (body.step_goal !== undefined) {
+        invalidateDays(qc);
+        qc.invalidateQueries({ queryKey: ["activity"] });
+      }
+    },
   });
 }
 

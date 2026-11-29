@@ -9,8 +9,11 @@ import { Button, Card, Choice, ErrorText, Eyebrow, H1, Screen } from "@/componen
 import { useAuth } from "@/lib/auth";
 import { COLORS } from "@/lib/format";
 import { available as healthAvailable } from "@/lib/healthkit/native";
-import { connect, isConnected, lastSyncAt, syncVitals } from "@/lib/healthkit/sync";
-import { useUpdateProfile } from "@/lib/queries";
+import { connect, isConnected, lastSyncAt, syncHealth } from "@/lib/healthkit/sync";
+import { useHealthSyncError } from "@/lib/healthkit/useHealthSyncError";
+import { invalidateDays, useUpdateProfile } from "@/lib/queries";
+
+const STEP_GOALS = [0, 6000, 8000, 10000, 12000] as const;
 
 function HealthCard() {
   const qc = useQueryClient();
@@ -18,6 +21,7 @@ function HealthCard() {
   const [last, setLast] = useState<Date | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const syncError = useHealthSyncError();
 
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
@@ -41,10 +45,15 @@ function HealthCard() {
         setMsg("Apple Health permission wasn't granted.");
         return;
       }
-      const res = await syncVitals({ force: true });
+      const res = await syncHealth({ force: true });
       qc.invalidateQueries({ queryKey: ["vitals"] });
       qc.invalidateQueries({ queryKey: ["vitals-recent"] });
-      setMsg(res.updated.length ? `Updated ${res.updated.length} day(s).` : "Up to date.");
+      qc.invalidateQueries({ queryKey: ["activity"] });
+      qc.invalidateQueries({ queryKey: ["health-metrics"] });
+      invalidateDays(qc);
+      const n = new Set([...res.updated, ...res.activityUpdated, ...res.metricsUpdated]).size;
+      // Errors show below via useHealthSyncError.
+      if (!res.errors.length) setMsg(n ? `Updated ${n} day(s).` : "Up to date.");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Sync failed");
     } finally {
@@ -67,10 +76,11 @@ function HealthCard() {
       <Text className="text-sm text-muted">
         {connected
           ? `Connected · last sync ${last ? last.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never"}`
-          : "Read vitals and workouts from Health, and save sessions as workouts."}
+          : "Read vitals, activity, heart, body, nutrition and sleep data from Health, and save sessions as workouts."}
       </Text>
       <Button title={connected ? "Sync with Health" : "Connect Apple Health"} variant="secondary" loading={busy} onPress={run} />
       {msg && <Text className="text-sm text-faint">{msg}</Text>}
+      {connected && syncError && <ErrorText>Last sync failed: {syncError}</ErrorText>}
     </Card>
   );
 }
@@ -116,6 +126,24 @@ export default function SettingsScreen() {
       </Link>
 
       <HealthCard />
+
+      <Card className="gap-3">
+        <Eyebrow>Daily step goal</Eyebrow>
+        <Text className="text-sm text-muted">
+          On a planned day you haven't logged, reaching this (or a 10+ min workout in Health) counts as a partial session.
+        </Text>
+        <View className="flex-row flex-wrap gap-2">
+          {STEP_GOALS.map((g) => (
+            <Choice
+              key={g}
+              label={g === 0 ? "Off" : `${g / 1000}k`}
+              active={(user?.step_goal ?? 10000) === g}
+              disabled={profile.isPending}
+              onPress={() => profile.mutate({ step_goal: g })}
+            />
+          ))}
+        </View>
+      </Card>
 
       <Card>
         <Eyebrow>About</Eyebrow>

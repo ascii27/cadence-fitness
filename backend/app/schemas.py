@@ -156,6 +156,10 @@ class TodayOut(BaseModel):
     can_delay: bool = False
     delay: Optional[DelayInfoOut] = None
     day_context: Literal["normal", "office_day"] = "normal"
+    # Apple Health activity for this date (ASC-73), and whether it credits the
+    # day: a planned day with no log counts as partial on a workout/step goal.
+    activity: Optional["ActivityDayOut"] = None
+    activity_credit: Optional[Literal["workout", "steps"]] = None
 
 
 class ReadinessIn(BaseModel):
@@ -231,6 +235,7 @@ class UserOut(BaseModel):
     timezone: Optional[str] = None
     onboarded: bool = False
     eva_coached: bool = False
+    step_goal: int = 10000
 
     @classmethod
     def from_user(cls, user) -> "UserOut":
@@ -243,6 +248,7 @@ class UserOut(BaseModel):
             timezone=user.timezone,
             onboarded=user.onboarded_at is not None,
             eva_coached=bool(user.eva_coached),
+            step_goal=user.step_goal if user.step_goal is not None else 10000,
         )
 
 
@@ -269,6 +275,7 @@ class ProfilePatchIn(BaseModel):
     units_weight: Optional[Literal["kg", "lb"]] = None
     units_distance: Optional[Literal["km", "mi"]] = None
     timezone: Optional[str] = None
+    step_goal: Optional[int] = Field(default=None, ge=0, le=100000)  # 0 = off
 
 
 class OnboardingConstraints(BaseModel):
@@ -343,3 +350,87 @@ class VitalsImportIn(BaseModel):
 class VitalsImportOut(BaseModel):
     updated: list[str]  # dates whose stored values changed
     entries: list[HealthEntryOut]
+
+
+# ---- Activity (Apple Health, ASC-73) ----
+class ActivityWorkout(BaseModel):
+    """A Health workout from another app/device (Watch, Strava…)."""
+
+    uuid: str = Field(max_length=64)
+    activity_type: int
+    name: str = Field(max_length=80)
+    start: str = Field(max_length=40)  # ISO-8601
+    duration_minutes: int = Field(ge=0, le=1440)
+    source_name: Optional[str] = Field(default=None, max_length=80)
+    energy_kcal: Optional[int] = Field(default=None, ge=0, le=20000)
+
+
+class ActivityImportDay(BaseModel):
+    activity_date: str
+    steps: Optional[int] = Field(default=None, ge=0, le=200000)
+    distance_m: Optional[int] = Field(default=None, ge=0, le=500000)
+    exercise_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    active_energy_kcal: Optional[int] = Field(default=None, ge=0, le=20000)
+    stand_hours: Optional[int] = Field(default=None, ge=0, le=24)
+    workouts: list[ActivityWorkout] = Field(default_factory=list, max_length=50)
+
+
+class ActivityImportIn(BaseModel):
+    days: list[ActivityImportDay] = Field(max_length=400)
+
+
+class ActivityDayOut(BaseModel):
+    activity_date: str
+    steps: Optional[int] = None
+    distance_m: Optional[int] = None
+    exercise_minutes: Optional[int] = None
+    active_energy_kcal: Optional[int] = None
+    stand_hours: Optional[int] = None
+    workouts: list[ActivityWorkout] = Field(default_factory=list)
+    credit: Optional[Literal["workout", "steps"]] = None  # what would credit a planned day
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ActivityImportOut(BaseModel):
+    updated: list[str]  # dates whose stored values changed
+
+
+# ---- Health metrics (generic daily Apple Health readings) ----
+METRIC_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+
+
+class MetricValue(BaseModel):
+    value: float = Field(ge=-1e7, le=1e7, allow_inf_nan=False)
+    unit: Optional[str] = Field(default=None, max_length=24)
+
+
+class MetricsImportDay(BaseModel):
+    """One day of readings. A null value clears that reading; absent keys are left alone."""
+
+    metric_date: str
+    metrics: dict[str, Optional[MetricValue]] = Field(max_length=400)
+
+
+class MetricsImportIn(BaseModel):
+    days: list[MetricsImportDay] = Field(max_length=400)
+
+
+class MetricsImportOut(BaseModel):
+    updated: list[str]
+
+
+class MetricsDayOut(BaseModel):
+    metric_date: str
+    metrics: dict[str, MetricValue]
+
+
+class MetricPointOut(BaseModel):
+    metric_date: str
+    metric: str
+    value: float
+    unit: Optional[str] = None
+
+
+TodayOut.model_rebuild()

@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { View } from "react-native";
 
+import { ActivitySummary, HealthSyncError, HealthWorkoutPrompt } from "@/components/activity";
 import { StreakMeter } from "@/components/bits";
 import { DayContextToggle, DayNav, DelayControls, EvaUpdateBanner, ReadinessCheck, RestCard, SessionCard } from "@/components/today";
 import { ErrorText, Eyebrow, Screen, Skeleton } from "@/components/ui";
+import { useAuth } from "@/lib/auth";
 import { todayISO, weekdayLong } from "@/lib/format";
+import { useHealthSyncError } from "@/lib/healthkit/useHealthSyncError";
 import { useDay, useReadiness, useRoutine } from "@/lib/queries";
 
 export default function TodayScreen() {
@@ -13,12 +16,15 @@ export default function TodayScreen() {
   const routine = useRoutine();
   const readiness = useReadiness();
   const [dismissed, setDismissed] = useState(false);
+  const { user } = useAuth();
+  const healthError = useHealthSyncError();
 
   const data = day.data;
   return (
     <Screen>
       {routine.data?.eva_update_pending && <EvaUpdateBanner reason={routine.data.reason} />}
       <DayNav dateIso={date} onChange={setDate} />
+      <HealthSyncError message={healthError} />
       {day.isLoading || !data ? (
         day.isError ? <ErrorText>Couldn't load this day's plan. Check your connection.</ErrorText> : <Skeleton height={320} />
       ) : (
@@ -48,6 +54,17 @@ export default function TodayScreen() {
               sessionDate={data.session_date}
             />
           )}
+          {data.relativity !== "future" && !data.session.is_rest && !data.log && data.activity && (
+            <HealthWorkoutPrompt workouts={data.activity.workouts} sessionDate={data.session_date} />
+          )}
+          <ActivitySummary
+            activity={data.activity}
+            stepGoal={user?.step_goal ?? 10000}
+            distanceUnit={user?.units_distance ?? "km"}
+            credit={data.activity_credit}
+            // Unlogged planned days list workouts in the prompt above instead.
+            showWorkouts={data.session.is_rest || !!data.log || data.relativity === "future"}
+          />
           <DelayControls data={data} />
           {data.relativity !== "past" && !data.session.is_rest && (
             <DayContextToggle sessionDate={data.session_date} current={data.day_context} />

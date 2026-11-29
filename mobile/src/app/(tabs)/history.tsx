@@ -2,11 +2,13 @@ import { Link } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { ActivitySummary } from "@/components/activity";
 import { TypeBadge } from "@/components/bits";
-import { CalendarHeatmap } from "@/components/CalendarHeatmap";
+import { CalendarHeatmap, heatmapRange } from "@/components/CalendarHeatmap";
 import { Card, Dot, Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
-import { COLORS, shortDate, STATUS_COLOR, titleCase, weekdayLong } from "@/lib/format";
-import { useAdherence, useHistory } from "@/lib/queries";
+import { useAuth } from "@/lib/auth";
+import { COLORS, shortDate, STATUS_COLOR, titleCase, todayISO, weekdayLong } from "@/lib/format";
+import { useActivityRange, useAdherence, useDay, useHistory } from "@/lib/queries";
 import type { SessionLog, SessionType } from "@/lib/types";
 
 const FILTERS: { value: SessionType | "all"; label: string }[] = [
@@ -32,6 +34,13 @@ export default function HistoryScreen() {
   const adherence = useAdherence();
   const [filter, setFilter] = useState<SessionType | "all">("all");
   const [selected, setSelected] = useState<string | null>(null);
+  const { user } = useAuth();
+  const range = useMemo(() => heatmapRange(12), []);
+  const activity = useActivityRange(range.start, range.end);
+  const activityDates = useMemo(
+    () => new Set((activity.data ?? []).filter((a) => a.credit).map((a) => a.activity_date)),
+    [activity.data],
+  );
 
   const logs = useMemo(() => (history.data ?? []).filter((l) => l.status != null), [history.data]);
   const byDate = useMemo(() => {
@@ -58,7 +67,7 @@ export default function HistoryScreen() {
 
       <Card>
         <Eyebrow className="mb-4">Last 12 weeks</Eyebrow>
-        {history.isLoading ? <Skeleton height={120} /> : <CalendarHeatmap logs={logs} selected={selected} onSelect={setSelected} />}
+        {history.isLoading ? <Skeleton height={120} /> : <CalendarHeatmap logs={logs} selected={selected} onSelect={setSelected} activityDates={activityDates} />}
         <View className="mt-4 flex-row flex-wrap gap-3">
           {(["completed", "partial", "missed", "swapped"] as const).map((s) => (
             <View key={s} className="flex-row items-center gap-1.5">
@@ -66,6 +75,10 @@ export default function HistoryScreen() {
               <Text className="text-xs text-faint">{titleCase(s)}</Text>
             </View>
           ))}
+          <View className="flex-row items-center gap-1.5">
+            <View style={{ width: 10, height: 10, borderRadius: 2, borderWidth: 1.5, borderColor: STATUS_COLOR.partial }} />
+            <Text className="text-xs text-faint">Health activity</Text>
+          </View>
         </View>
       </Card>
 
@@ -122,11 +135,20 @@ export default function HistoryScreen() {
           ) : (
             <View className="mt-4">
               <Text className="text-muted">No session logged this day.</Text>
+              <SelectedDayCredit date={selected} />
               <Link href={{ pathname: "/log", params: { date: selected } }} className="mt-2">
                 <Eyebrow color={COLORS.ember}>Log missed workout</Eyebrow>
               </Link>
             </View>
           )}
+          <View className="mt-4">
+            <ActivitySummary
+              bare
+              activity={(activity.data ?? []).find((a) => a.activity_date === selected)}
+              stepGoal={user?.step_goal ?? 10000}
+              distanceUnit={user?.units_distance ?? "km"}
+            />
+          </View>
         </Card>
       )}
 
@@ -176,5 +198,17 @@ export default function HistoryScreen() {
         </View>
       )}
     </Screen>
+  );
+}
+
+/** Whether Health activity credited this unlogged day (planned days only; the server decides). */
+function SelectedDayCredit({ date }: { date: string }) {
+  const day = useDay(date, todayISO());
+  const credit = day.data?.activity_credit;
+  if (!credit) return null;
+  return (
+    <Text className="mt-1 text-sm" style={{ color: COLORS.amber }}>
+      Counted as partial: {credit === "workout" ? "a workout in Apple Health" : "step goal reached"}.
+    </Text>
   );
 }

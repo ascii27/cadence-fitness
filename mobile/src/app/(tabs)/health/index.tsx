@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { HealthReadings } from "@/components/healthReadings";
 import { Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
 import { RecentVitals, VitalsForm } from "@/components/vitals";
 import { useAuth } from "@/lib/auth";
@@ -42,6 +43,7 @@ export default function HealthScreen() {
 
       {/* Section: Vitals. (A Food section will slot in below as its own screen.) */}
       {day.isLoading ? <Skeleton height={380} /> : <VitalsForm key={`${date}-${unit}`} date={date} existing={day.data ?? null} unit={unit} />}
+      <HealthReadings date={date} />
       <RecentVitals activeDate={date} onSelect={setDate} unit={unit} />
     </Screen>
   );

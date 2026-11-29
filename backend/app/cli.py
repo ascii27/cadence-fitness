@@ -17,7 +17,7 @@ import sys
 from sqlalchemy import delete, func, select
 
 from .db import SessionLocal, migrate
-from .models import ApiToken, Goals, HealthEntry, OutboxEvent, Routine, SessionDelay, SessionLog, User
+from .models import ActivityDay, ApiToken, HealthMetric, Goals, HealthEntry, OutboxEvent, Routine, SessionDelay, SessionLog, User
 from .services.users import ensure_owner, get_owner
 
 
@@ -57,7 +57,8 @@ def claim_owner(db, user_id: str) -> None:
     if logged or vitals_n:
         raise ValueError("That user already has logs or vitals; refusing to delete it")
     sub = other.apple_sub
-    for model in (ApiToken, Routine, SessionDelay, OutboxEvent, Goals):
+    # Activity and metrics are re-imported from Apple Health, so they are safe to drop.
+    for model in (ApiToken, Routine, SessionDelay, OutboxEvent, Goals, ActivityDay, HealthMetric):
         db.execute(delete(model).where(model.user_id == user_id))
     db.delete(other)
     db.flush()

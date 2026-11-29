@@ -13,20 +13,32 @@ import {
   queryCategorySamples,
   queryCorrelationSamples,
   queryQuantitySamples,
+  queryStatisticsCollectionForQuantity,
   queryWorkoutSamples,
   requestAuthorization,
   saveWorkoutSample,
 } from "@kingstinct/react-native-healthkit";
 
 import type { HealthMetrics } from "../types";
-import type { PlainBloodPressure, PlainQuantity, PlainSleep, PlainWorkout } from "./mapping";
+import { isoOf } from "../format";
+import type {
+  PlainBloodPressure,
+  PlainDailySum,
+  PlainInterval,
+  PlainQuantity,
+  PlainSleep,
+  PlainStandHour,
+  PlainWorkout,
+} from "./mapping";
+import { metricsForIos, type QuantityMetric } from "./catalog";
 import { toHealthMetrics } from "./mapping";
 
 type WorkoutProxy = Awaited<ReturnType<typeof queryWorkoutSamples>>[number];
 
 // Apple rejects authorization requests for correlation types (NSInvalidArgumentException);
 // permission for blood-pressure correlations comes from the systolic + diastolic types.
-export const READ = [
+// Never add HKCorrelationTypeIdentifier* (that includes Food) to these lists.
+const BASE_READ = [
   "HKQuantityTypeIdentifierBodyMass",
   "HKQuantityTypeIdentifierBloodPressureSystolic",
   "HKQuantityTypeIdentifierBloodPressureDiastolic",
@@ -38,9 +50,35 @@ export const READ = [
   "HKQuantityTypeIdentifierHeight",
   "HKCharacteristicTypeIdentifierDateOfBirth",
   "HKCharacteristicTypeIdentifierBiologicalSex",
+  // Daily activity (ASC-73)
+  "HKQuantityTypeIdentifierStepCount",
+  "HKQuantityTypeIdentifierDistanceWalkingRunning",
+  "HKQuantityTypeIdentifierAppleExerciseTime",
+  "HKCategoryTypeIdentifierAppleStandHour",
+  "HKCategoryTypeIdentifierMindfulSession",
 ] as const;
 
+export function iosMajor(): number {
+  const v = Platform.Version;
+  return typeof v === "string" ? parseInt(v, 10) || 0 : Number(v) || 0;
+}
+
+/** Everything Cadence reads on a given iOS version: the base set + the metric catalog. */
+export function readTypes(ios: number = iosMajor()): string[] {
+  return [...new Set<string>([...BASE_READ, ...metricsForIos(ios).map((m) => m.id)])];
+}
+
+/** All types on the newest iOS (for tests/docs). */
+export const READ: readonly string[] = readTypes(99);
+
 export const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
+
+/**
+ * Bump when READ/SHARE gain types: the app re-asks once on next sync so
+ * existing users see Apple's sheet for just the new types.
+ * 2 = daily activity (ASC-73), 3 = full metric catalog.
+ */
+export const PERMISSIONS_VERSION = 3;
 
 export function available(): boolean {
   if (Platform.OS !== "ios") return false;
@@ -54,7 +92,8 @@ export function available(): boolean {
 /** Shows Apple's permission sheet (only the first time per type). */
 export async function requestPermissions(): Promise<boolean> {
   if (!available()) return false;
-  return requestAuthorization({ toRead: READ, toShare: SHARE });
+  // The library types these as identifier unions; catalog ids are checked at compile time.
+  return requestAuthorization({ toRead: readTypes() as never, toShare: SHARE });
 }
 
 const range = (start: Date, end: Date) => ({ date: { startDate: start, endDate: end } });
@@ -107,6 +146,7 @@ function plainWorkout(w: WorkoutProxy): PlainWorkout {
     durationSeconds: w.duration?.quantity ?? (w.endDate.getTime() - w.startDate.getTime()) / 1000,
     sourceBundleId: w.sourceRevision?.source?.bundleIdentifier ?? "",
     sourceName: w.sourceRevision?.source?.name ?? "",
+    energyKcal: w.totalEnergyBurned?.quantity ?? null,
   };
 }
 
@@ -117,6 +157,55 @@ export async function workouts(start: Date, end: Date): Promise<PlainWorkout[]> 
     w.dispose?.();
     return plain;
   });
+}
+
+/**
+ * Per-local-day statistics for one catalog metric from `start` (a local
+ * midnight) to `end`: one PlainDailySum per (day, metric key). HealthKit's
+ * statistics queries de-duplicate overlapping sources (iPhone + Watch).
+ */
+export async function dailyStatistics(metric: QuantityMetric, start: Date, end: Date): Promise<(PlainDailySum & { key: string })[]> {
+  const options = Object.keys(metric.stats) as (keyof QuantityMetric["stats"])[];
+  const rows = await queryStatisticsCollectionForQuantity(
+    metric.id,
+    options,
+    start,
+    { day: 1 },
+    { filter: range(start, end), unit: metric.hkUnit as never },
+  );
+  const pick = {
+    cumulativeSum: (r: (typeof rows)[number]) => r.sumQuantity,
+    discreteAverage: (r: (typeof rows)[number]) => r.averageQuantity,
+    discreteMin: (r: (typeof rows)[number]) => r.minimumQuantity,
+    discreteMax: (r: (typeof rows)[number]) => r.maximumQuantity,
+    mostRecent: (r: (typeof rows)[number]) => r.mostRecentQuantity,
+    duration: (r: (typeof rows)[number]) => r.duration,
+  } as const;
+  const out: (PlainDailySum & { key: string })[] = [];
+  for (const r of rows) {
+    if (!r.startDate) continue;
+    for (const opt of options) {
+      const q = pick[opt](r);
+      if (q && Number.isFinite(q.quantity)) out.push({ date: isoOf(r.startDate), key: metric.stats[opt]!, value: q.quantity });
+    }
+  }
+  return out;
+}
+
+export async function mindfulSessions(start: Date, end: Date): Promise<PlainInterval[]> {
+  const rows = await queryCategorySamples("HKCategoryTypeIdentifierMindfulSession", {
+    filter: range(start, end),
+    limit: 0,
+  });
+  return rows.map((r) => ({ startDate: r.startDate, endDate: r.endDate }));
+}
+
+export async function standHours(start: Date, end: Date): Promise<PlainStandHour[]> {
+  const rows = await queryCategorySamples("HKCategoryTypeIdentifierAppleStandHour", {
+    filter: range(start, end),
+    limit: 0,
+  });
+  return rows.map((r) => ({ startDate: r.startDate, value: Number(r.value) }));
 }
 
 /** Heart rate / energy for a workout, plus HRV if a sample falls in its window. */

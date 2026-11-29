@@ -41,6 +41,8 @@ class User(Base):
     eva_coached: Mapped[bool] = mapped_column(Boolean, default=False)
     # The migrated single-user record (Michael). Eva's default target.
     is_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Daily step goal; reaching it credits a planned day (ASC-73). 0 = off.
+    step_goal: Mapped[int | None] = mapped_column(Integer, nullable=True, default=10000)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -155,6 +157,55 @@ class HealthEntry(Base):
     # Fields absent here but set are treated as manual (pre-HealthKit rows).
     field_sources: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ActivityDay(Base):
+    """One day of Apple Health activity: totals plus workouts from other apps.
+
+    Always imported (never typed), so each sync replaces the day's values.
+    `workouts` lists Health workouts not written by Cadence, as
+    {uuid, activity_type, name, start, duration_minutes, source_name, energy_kcal}.
+    Never sent to Jester/Eva.
+    """
+
+    __tablename__ = "activity_days"
+    __table_args__ = (UniqueConstraint("user_id", "activity_date", name="uq_activity_days_user_date"),)
+
+    activity_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    activity_date: Mapped[str] = mapped_column(String, nullable=False, index=True)  # YYYY-MM-DD
+    steps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    distance_m: Mapped[int | None] = mapped_column(Integer, nullable=True)  # walking + running
+    exercise_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple exercise ring
+    active_energy_kcal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stand_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    workouts: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class HealthMetric(Base):
+    """One daily Apple Health reading, e.g. resting_heart_rate_bpm = 52 on a date.
+
+    A flexible store for everything Health offers (heart, body, nutrition,
+    sleep stages, mobility, activity), so new readings need no schema change.
+    Keys and units are defined by the app's catalog
+    (mobile/src/lib/healthkit/catalog.ts). Never sent to Jester/Eva.
+    """
+
+    __tablename__ = "health_metrics"
+    __table_args__ = (
+        UniqueConstraint("user_id", "metric_date", "metric", name="uq_health_metrics_user_date_metric"),
+    )
+
+    metric_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    metric_date: Mapped[str] = mapped_column(String, nullable=False, index=True)  # YYYY-MM-DD
+    metric: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    unit: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="healthkit")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 

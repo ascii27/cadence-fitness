@@ -47,6 +47,7 @@ _ADDED_COLUMNS = {
     "health_entries": {"user_id": _USER_FK, "field_sources": "JSON"},
     "outbox_events": {"user_id": _USER_FK},
     "goals": {"user_id": _USER_FK},
+    "users": {"step_goal": "INTEGER DEFAULT 10000"},
 }
 
 # Indexes that create_all makes for fresh tables but an existing table lacks.
