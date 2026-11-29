@@ -35,6 +35,19 @@ def status_by_date(logs: list[SessionLog]) -> dict[str, str | None]:
     return out
 
 
+def with_activity_credit(statuses: dict[str, str | None], credited: set[str]) -> dict[str, str | None]:
+    """Fill unlogged dates that have qualifying Health activity with `partial`.
+
+    A typed log always wins, whatever its status. Whether the date is a planned
+    day is left to the streak/summary walk, so rest-day activity changes nothing.
+    """
+    out = dict(statuses)
+    for d in credited:
+        if out.get(d) is None:
+            out[d] = "partial"
+    return out
+
+
 def _is_planned(dow: str, iso_d: str, planned, excused, extra_planned) -> bool:
     """A date is a planned workout day unless excused (delayed away); a delay
     target (extra_planned) counts even on a normally-rest weekday."""

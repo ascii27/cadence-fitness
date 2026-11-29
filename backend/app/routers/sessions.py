@@ -19,7 +19,8 @@ from ..schemas import (
     SessionLogOut,
     TodayOut,
 )
-from ..services import delays, outbox, streaks
+from ..schemas import ActivityDayOut
+from ..services import activity, delays, outbox, streaks
 from ..services.derive import (
     day_of_week_for,
     derive_session,
@@ -43,11 +44,22 @@ def _current_streak(db: Session, user: User, today=None) -> int:
     logs = db.execute(select(SessionLog).where(SessionLog.user_id == user.user_id)).scalars().all()
     return streaks.compute_current_streak(
         streaks.planned_days(routine),
-        streaks.status_by_date(logs),
+        streaks.with_activity_credit(streaks.status_by_date(logs), activity.credited_dates(db, user)),
         today or today_for(user),
         excused=delays.excused_dates(db, user.user_id),
         extra_planned=delays.extra_planned_dates(db, user.user_id),
     )
+
+
+def _activity_fields(db: Session, user: User, date_str: str, session, has_log: bool) -> dict:
+    """The day's Health activity, and the credit it gives (planned + unlogged only)."""
+    row = activity.get_day(db, user.user_id, date_str)
+    if row is None:
+        return {"activity": None, "activity_credit": None}
+    credit = activity.credit_for(row, activity.step_goal(user))
+    out = ActivityDayOut.model_validate(row).model_copy(update={"credit": credit})
+    counts = credit if (credit and not has_log and not session.is_rest) else None
+    return {"activity": out, "activity_credit": counts}
 
 
 def _build_day(db: Session, user: User, d, today=None) -> TodayOut:
@@ -78,6 +90,7 @@ def _build_day(db: Session, user: User, d, today=None) -> TodayOut:
         can_delay=delays.can_delay(db, user.user_id, d, today=today, has_log=has_log, routine=routine),
         delay=DelayInfoOut(**vars(delay_info)) if delay_info else None,
         day_context=day_context or "normal",
+        **_activity_fields(db, user, date_str, session, has_log),
     )
 
 
@@ -186,6 +199,7 @@ async def set_readiness(
         log=SessionLogOut.model_validate(logentry) if logentry.status else None,
         readiness_answered=True,
         streak=_current_streak(db, user),
+        **_activity_fields(db, user, date_str, session, logentry.status is not None),
     )
 
 
