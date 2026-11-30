@@ -2,8 +2,8 @@
 
 A goal-driven fitness habit engine. Cadence surfaces a training routine, captures what the user
 actually did, and reports progress — but it holds **no coaching logic of its own**. The routine is
-data, tuned over time by a remote agent (**Eva**, on Hermes); adherence is streamed out as events to
-**Jester** so Eva can sense how things are going and retune.
+data, tuned over time by a remote agent (**Eva**, on Hermes); adherence is recorded as events in a
+changes feed that Eva reads so it can sense how things are going and retune.
 
 **Live:** https://cadence-fitness.exe.xyz · **Status:** Phase 1 complete (web + backend)
 
@@ -21,7 +21,7 @@ data, tuned over time by a remote agent (**Eva**, on Hermes); adherence is strea
   and a minimalist figure illustration each. Eva selects from this catalog (by `slug`); the app shows
   the visual + how-to when you tap an exercise, and a browsable library lives at `/exercises`.
 - **Integrations** — Eva replaces the routine / updates goals via an authenticated API; every log
-  emits a `workout_logged` event to Jester (plus `milestone` and `routine_reverted`).
+  records a `workout_logged` event in the Eva changes feed (plus `milestone`, `routine_reverted`, …).
 - **Offline-first logging** — log submissions are queued in IndexedDB and synced on reconnect; a
   service worker caches the app shell.
 
@@ -38,7 +38,7 @@ Internet ──TLS──> exe.dev proxy ──http──> uvicorn :8000 ──�
                                                           └── /*      (Vite SPA + index.html fallback)
 
    Eva  ──PUT/PATCH/GET  /api/{routine,goals,state}  (Bearer EVA_APP_KEY) ──▶  Cadence
-Cadence ──outbox──▶  POST {JESTER_BASE_URL}/api/item/cadence_event  (Bearer JESTER_WRITE_KEY) ──▶ Jester ──▶ Eva
+hermes ──GET  /api/eva/changes?after=<seq>  every 15 min  (Bearer EVA_APP_KEY) ──▶  Cadence  (wakes Eva on new events)
 ```
 
 ### Tech stack
@@ -47,7 +47,7 @@ Cadence ──outbox──▶  POST {JESTER_BASE_URL}/api/item/cadence_event  (B
 |---|---|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2 (SQLite), Pydantic, Authlib, httpx; `uv` |
 | Frontend | React 18 + Vite + TypeScript, Tailwind v4, React Router, TanStack Query, IndexedDB |
-| Auth | Google OAuth (web, single allowlisted user) · `EVA_APP_KEY` bearer (Eva) · `JESTER_WRITE_KEY` (Jester) |
+| Auth | Google OAuth (web, single allowlisted user) · `EVA_APP_KEY` bearer (Eva) |
 | Host | exe.dev VM `cadence-fitness`, systemd-managed |
 
 ## Repository layout
@@ -55,13 +55,13 @@ Cadence ──outbox──▶  POST {JESTER_BASE_URL}/api/item/cadence_event  (B
 ```
 backend/
   app/
-    main.py            FastAPI app: routers, session auth, SPA mount, outbox worker lifespan
+    main.py            FastAPI app: routers, session auth, SPA mount, startup migration
     config.py          Settings (pydantic-settings, .env)
     db.py  models.py   SQLAlchemy engine + ORM (Routine, Goals, SessionLog, OutboxEvent)
     schemas.py         Pydantic request/response models
     auth.py            Google OAuth flow + session cookie; require_user / require_eva deps
     routers/           routines, goals, sessions, adherence, state, health, auth
-    services/          derive (today), streaks, seed, jester (client), outbox (worker)
+    services/          derive (today), streaks, seed, outbox (event log for the Eva feed)
   tests/               pytest (36 tests) over a temp SQLite DB
 frontend/
   src/
@@ -142,7 +142,6 @@ Environment (see `deploy/.env.example`):
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client |
 | `DEV_AUTH_BYPASS` | enables `/api/auth/dev-login`; **must be `false` in prod** |
 | `EVA_APP_KEY` | bearer key Eva uses for inbound calls |
-| `JESTER_BASE_URL` / `JESTER_WRITE_KEY` | outbound event delivery to Jester |
 
 ## API
 
@@ -167,6 +166,7 @@ All app endpoints require a signed-in session except `/api/health` (open) and th
 | PUT | `/api/routine` | **Eva** | replace routine (new version + reason) |
 | PATCH | `/api/goals` | **Eva** | update goals / constraints |
 | GET | `/api/state` | **Eva** | catch-up summary: routine version, last log date, 30-day adherence |
+| GET | `/api/eva/changes?after=<seq>` | **Eva** | changes feed: events newer than `seq` (≤200 per page) |
 
 ## Auth model
 
@@ -180,15 +180,13 @@ All app endpoints require a signed-in session except `/api/health` (open) and th
   success a signed, HttpOnly session cookie is set. Because the URL is public, the dev-login bypass is
   disabled in prod (`DEV_AUTH_BYPASS=false`).
 - **Eva** authenticates inbound calls with `Authorization: Bearer {EVA_APP_KEY}`.
-- **Jester** delivery uses `Authorization: Bearer {JESTER_WRITE_KEY}` outbound.
 
-## Eva ⇄ Jester integration
+## Eva integration
 
-- **Outbound (Cadence → Jester → Eva):** every saved log writes an event to a durable **outbox**; a
-  background worker delivers it to Jester (`POST /api/item/cadence_event`) with retries and
-  exponential backoff. All three event kinds — `workout_logged`, `milestone`, `routine_reverted` —
-  share the single `cadence_event` item type, discriminated by an `event_type` field in an envelope.
-  Delivery is **at-least-once**; consumers must dedupe.
+- **Events (Cadence → Eva):** every action Eva cares about writes a row to the `outbox_events` event
+  log in the same transaction. Cadence pushes nothing: the hermes poller reads new rows from
+  `GET /api/eva/changes?after=<seq>` every 15 minutes and wakes Eva only when something is new.
+  `seq` only goes up; consumers dedupe on it.
 - **Inbound (Eva → Cadence):** Eva replaces the routine, updates goals, and reads adherence state via
   the Eva-keyed endpoints above. Routine updates auto-apply with a 7-day revert window.
 

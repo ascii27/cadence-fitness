@@ -1,7 +1,6 @@
-"""FastAPI application: API routers, session auth, SPA serving, outbox worker."""
+"""FastAPI application: API routers, session auth, SPA serving."""
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,7 +13,6 @@ from . import auth
 from .config import get_settings
 from .db import SessionLocal, migrate
 from .routers import activity, adherence, eva, exercises, goals, health, me, metrics, routines, sessions, state, vitals
-from .services import outbox
 from .services.repair import repair_log_sessions
 from .services.seed import ensure_seed
 
@@ -38,20 +36,7 @@ async def lifespan(app: FastAPI):
             logging.getLogger("uvicorn").info("Repaired %d corrupted session log(s)", fixed)
     finally:
         db.close()
-
-    stop_event = asyncio.Event()
-    worker = asyncio.create_task(outbox.worker_loop(SessionLocal, stop_event))
-    app.state.outbox_stop = stop_event
-    app.state.outbox_worker = worker
-    try:
-        yield
-    finally:
-        stop_event.set()
-        worker.cancel()
-        try:
-            await worker
-        except (asyncio.CancelledError, Exception):  # noqa: BLE001
-            pass
+    yield
 
 
 def create_app() -> FastAPI:

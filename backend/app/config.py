@@ -38,10 +38,6 @@ class Settings(BaseSettings):
     # Eva inbound. No default: unset closes every Eva route (503).
     eva_app_key: str = ""
 
-    # Jester outbound
-    jester_base_url: str = ""
-    jester_write_key: str = ""
-
     @property
     def allowed_email_set(self) -> set[str]:
         return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}

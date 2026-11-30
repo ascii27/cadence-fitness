@@ -14,8 +14,6 @@ os.environ["APPLE_BUNDLE_ID"] = "com.ascii27.cadence"
 os.environ["EVA_APP_KEY"] = "test-eva-key"
 os.environ["SESSION_SECRET"] = "test-secret"
 os.environ["ENV"] = "dev"
-os.environ["JESTER_BASE_URL"] = ""
-os.environ["JESTER_WRITE_KEY"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

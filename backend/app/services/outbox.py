@@ -1,35 +1,16 @@
-"""Outbox: durable event queue with a background drain worker.
+"""Event log for Eva: payload builders and `enqueue`.
 
-Events are written to the outbox in the same transaction as the action that
-produced them. A background task retries delivery to Jester with exponential
-backoff, marking events `failed` (terminal) after MAX_ATTEMPTS.
+Events are written to `outbox_events` in the same transaction as the action that
+produced them. Nothing is pushed anywhere: hermes pulls them from
+`GET /api/eva/changes` (see `routers/eva.py`).
 """
 from __future__ import annotations
 
-import asyncio
-import logging
-from datetime import date, timedelta
+from datetime import date
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..config import Settings, get_settings
 from ..models import OutboxEvent, SessionLog, utcnow
-from . import jester
-
-log = logging.getLogger("cadence.outbox")
-
-# All Cadence events are delivered to Jester as a single item type; the specific
-# kind (workout_logged | milestone | routine_reverted) is carried in the envelope.
-JESTER_ITEM_TYPE = "cadence_event"
-
-MAX_ATTEMPTS = 5
-DRAIN_INTERVAL_SECONDS = 60
-_BACKOFF_BASE_SECONDS = 30  # 30s, 60s, 120s, 240s, ...
-
-
-def _backoff(attempts: int) -> timedelta:
-    return timedelta(seconds=_BACKOFF_BASE_SECONDS * (2 ** max(0, attempts - 1)))
 
 
 # ---- Payload builders ----
@@ -119,7 +100,7 @@ def routine_reverted_payload(from_version: int, to_version: int) -> dict:
 
 # ---- Enqueue ----
 def enqueue(db: Session, user, event_type: str, payload: dict) -> OutboxEvent | None:
-    """Queue an event for Jester — only for Eva-coached users.
+    """Record an event in the Eva feed — only for Eva-coached users.
 
     Non-coached users' data never leaves Cadence. The user's id rides inside
     the (permissive) `data` object so Eva can tell accounts apart.
@@ -130,60 +111,7 @@ def enqueue(db: Session, user, event_type: str, payload: dict) -> OutboxEvent | 
         user_id=user.user_id,
         event_type=event_type,
         payload={**payload, "user_id": user.user_id},
-        status="pending",
     )
     db.add(event)
     db.flush()
     return event
-
-
-# ---- Drain ----
-async def drain_once(db: Session, settings: Settings) -> int:
-    """Attempt delivery of all due pending events. Returns number sent."""
-    now = utcnow()
-    rows = db.execute(
-        select(OutboxEvent).where(OutboxEvent.status == "pending")
-    ).scalars().all()
-    sent = 0
-    for event in rows:
-        if event.next_attempt_at is not None and event.next_attempt_at > now:
-            continue
-        try:
-            envelope = {
-                "event_type": event.event_type,
-                "occurred_at": (event.created_at or utcnow()).isoformat(),
-                "data": event.payload,
-            }
-            await jester.send_event(settings, JESTER_ITEM_TYPE, envelope)
-            event.status = "sent"
-            event.sent_at = utcnow()
-            event.last_error = None
-            sent += 1
-        except Exception as exc:  # noqa: BLE001 — record and retry/backoff
-            event.attempts += 1
-            event.last_error = str(exc)[:500]
-            if event.attempts >= MAX_ATTEMPTS:
-                event.status = "failed"
-                log.error("Outbox event %s failed permanently: %s", event.outbox_id, exc)
-            else:
-                event.next_attempt_at = utcnow() + _backoff(event.attempts)
-        db.add(event)
-    db.commit()
-    return sent
-
-
-async def worker_loop(session_factory, stop_event: asyncio.Event) -> None:
-    settings = get_settings()
-    while not stop_event.is_set():
-        try:
-            db = session_factory()
-            try:
-                await drain_once(db, settings)
-            finally:
-                db.close()
-        except Exception:  # noqa: BLE001
-            log.exception("Outbox worker iteration failed")
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=DRAIN_INTERVAL_SECONDS)
-        except asyncio.TimeoutError:
-            pass

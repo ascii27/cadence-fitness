@@ -166,7 +166,7 @@ class ActivityDay(Base):
     Always imported (never typed), so each sync replaces the day's values.
     `workouts` lists Health workouts not written by Cadence, as
     {uuid, activity_type, name, start, duration_minutes, source_name, energy_kcal}.
-    Never sent to Jester/Eva.
+    Never sent to Eva.
     """
 
     __tablename__ = "activity_days"
@@ -191,7 +191,7 @@ class HealthMetric(Base):
     A flexible store for everything Health offers (heart, body, nutrition,
     sleep stages, mobility, activity), so new readings need no schema change.
     Keys and units are defined by the app's catalog
-    (mobile/src/lib/healthkit/catalog.ts). Never sent to Jester/Eva.
+    (mobile/src/lib/healthkit/catalog.ts). Never sent to Eva.
     """
 
     __tablename__ = "health_metrics"
@@ -218,11 +218,6 @@ class OutboxEvent(Base):
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     outbox_id: Mapped[str] = mapped_column(String, unique=True, nullable=False, default=_uuid)
     user_id: Mapped[str | None] = _user_fk()
-    event_type: Mapped[str] = mapped_column(String, nullable=False)  # workout_logged|milestone|routine_reverted
+    event_type: Mapped[str] = mapped_column(String, nullable=False)  # see docs/cadence-event-contract.md
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    status: Mapped[str] = mapped_column(String, default="pending", index=True)  # pending|sent|failed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    attempts: Mapped[int] = mapped_column(Integer, default=0)
-    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

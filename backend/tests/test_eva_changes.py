@@ -198,17 +198,62 @@ def test_migration_adds_seq_in_creation_order(tmp_path):
     migrate(eng)  # idempotent
 
     with eng.begin() as c:
-        rows = c.execute(text("SELECT seq, outbox_id, payload, status FROM outbox_events ORDER BY seq")).all()
+        rows = c.execute(text("SELECT seq, outbox_id, payload FROM outbox_events ORDER BY seq")).all()
         sql = c.execute(text("SELECT sql FROM sqlite_master WHERE name='outbox_events'")).scalar()
+        cols = {r[1] for r in c.execute(text("PRAGMA table_info(outbox_events)"))}
         idx = {r[1] for r in c.execute(text("PRAGMA index_list(outbox_events)"))}
         assert not c.execute(text("SELECT 1 FROM sqlite_master WHERE name='outbox_events_old'")).first()
         c.execute(text(
-            "INSERT INTO outbox_events (outbox_id, event_type, payload, status, created_at, attempts) "
-            "VALUES ('d', 'milestone', '{}', 'pending', '2026-07-04 10:00:00', 0)"
+            "INSERT INTO outbox_events (outbox_id, event_type, payload, created_at) "
+            "VALUES ('d', 'milestone', '{}', '2026-07-04 10:00:00')"
         ))
         new_seq = c.execute(text("SELECT seq FROM outbox_events WHERE outbox_id='d'")).scalar()
     assert [(r[0], r[1]) for r in rows] == [(1, "a"), (2, "b"), (3, "c")]
-    assert rows[0][2] == '{"x": 1}' and rows[0][3] == "sent"
+    assert rows[0][2] == '{"x": 1}'
     assert "AUTOINCREMENT" in sql
-    assert {"ix_outbox_events_status", "ix_outbox_events_user_id"} <= idx
+    assert cols == {"seq", "outbox_id", "user_id", "event_type", "payload", "created_at"}
+    assert "ix_outbox_events_user_id" in idx and "ix_outbox_events_status" not in idx
     assert new_seq == 4
+
+
+# ---- Migration: Jester delivery columns dropped, seq kept (ASC-78) ----
+def test_migration_drops_delivery_columns_and_keeps_seq(tmp_path):
+    """The ASC-74 shape (seq + Jester delivery state) loses the delivery columns.
+
+    Existing seqs survive so hermes' saved cursor stays valid, and a seq whose
+    row was deleted is never handed out again.
+    """
+    eng = create_engine(f"sqlite:///{tmp_path}/asc74.db")
+    with eng.begin() as c:
+        c.execute(text(
+            "CREATE TABLE outbox_events (seq INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+            "outbox_id VARCHAR NOT NULL UNIQUE, user_id VARCHAR, event_type VARCHAR NOT NULL, "
+            "payload JSON NOT NULL, status VARCHAR, created_at DATETIME, sent_at DATETIME, "
+            "attempts INTEGER, next_attempt_at DATETIME, last_error TEXT)"
+        ))
+        c.execute(text("CREATE INDEX ix_outbox_events_status ON outbox_events (status)"))
+        c.execute(text("CREATE INDEX ix_outbox_events_user_id ON outbox_events (user_id)"))
+        for oid in ("a", "b", "c", "d", "e"):
+            c.execute(text(
+                "INSERT INTO outbox_events (outbox_id, event_type, payload, status, created_at, attempts) "
+                "VALUES (:o, 'workout_logged', '{}', 'sent', '2026-11-29 10:00:00', 1)"
+            ), {"o": oid})
+        # Gaps: one in the middle, and the newest row (seq 5) deleted outright.
+        c.execute(text("DELETE FROM outbox_events WHERE outbox_id IN ('b', 'e')"))
+
+    migrate(eng)
+    migrate(eng)  # idempotent
+
+    with eng.begin() as c:
+        rows = c.execute(text("SELECT seq, outbox_id FROM outbox_events ORDER BY seq")).all()
+        cols = {r[1] for r in c.execute(text("PRAGMA table_info(outbox_events)"))}
+        idx = {r[1] for r in c.execute(text("PRAGMA index_list(outbox_events)"))}
+        c.execute(text(
+            "INSERT INTO outbox_events (outbox_id, event_type, payload, created_at) "
+            "VALUES ('f', 'milestone', '{}', '2026-11-30 10:00:00')"
+        ))
+        new_seq = c.execute(text("SELECT seq FROM outbox_events WHERE outbox_id='f'")).scalar()
+    assert [tuple(r) for r in rows] == [(1, "a"), (3, "c"), (4, "d")]
+    assert cols == {"seq", "outbox_id", "user_id", "event_type", "payload", "created_at"}
+    assert "ix_outbox_events_user_id" in idx and "ix_outbox_events_status" not in idx
+    assert new_seq == 6

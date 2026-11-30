@@ -9,7 +9,7 @@ adherence when Health shows real activity that day — a workout of at least
 MIN_WORKOUT_MINUTES, or steps reaching the user's step goal. A typed log
 (any status, even `missed`) always wins. Rest days are never credited.
 
-Activity never goes to Jester/Eva: no outbox events, and /api/state stays
+Activity never goes to Eva: no outbox events, and /api/state stays
 logs-only.
 """
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """Activity endpoints: daily Apple Health activity (ASC-73).
 
-Coached or not, nothing here is sent to Jester/Eva.
+Coached or not, nothing here is sent to Eva.
 """
 from __future__ import annotations
 
