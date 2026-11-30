@@ -5,6 +5,8 @@
  */
 import { Platform } from "react-native";
 import {
+  clearBackgroundTypes,
+  configureBackgroundTypes,
   deleteObjects,
   getBiologicalSex,
   getDateOfBirth,
@@ -20,6 +22,7 @@ import {
   requestAuthorization,
   saveCorrelationSample,
   saveWorkoutSample,
+  subscribeToChanges,
 } from "@kingstinct/react-native-healthkit";
 
 import type { HealthMetrics } from "../types";
@@ -434,4 +437,27 @@ export async function deleteFood(entryId: string): Promise<void> {
   const results = await Promise.allSettled(types.map((t) => deleteObjects(t as never, filter)));
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw (failed as PromiseRejectedResult).reason;
+}
+
+// ---- Background delivery ----
+// UpdateFrequency.immediate; iOS still caps some types (steps: hourly).
+const IMMEDIATE = 1;
+
+/**
+ * Ask HealthKit to wake the app when any of these types change, even after
+ * it was terminated. Persisted natively, so observers are registered at the
+ * next launch before JS starts; events wait until JS subscribes.
+ */
+export async function configureBackground(types: string[]): Promise<boolean> {
+  return configureBackgroundTypes(types, IMMEDIATE as never);
+}
+
+export async function clearBackground(): Promise<boolean> {
+  return clearBackgroundTypes();
+}
+
+/** Called when a type changes (routed through the background observer once configured). */
+export function onHealthChange(type: string, fn: () => void): { remove: () => void } {
+  const sub = subscribeToChanges(type as never, () => fn());
+  return { remove: () => void sub.remove() };
 }

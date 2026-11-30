@@ -33,7 +33,7 @@
         {
           "NSHealthShareUsageDescription": "Cadence reads your weight, blood pressure, sleep, workouts and the food other apps log so your vitals, session logs and calorie totals fill themselves in.",
           "NSHealthUpdateUsageDescription": "Cadence saves the sessions you log as workouts, and the food you log as nutrition, in Apple Health.",
-          "background": false
+          "background": true
         }
       ],
       "expo-font",

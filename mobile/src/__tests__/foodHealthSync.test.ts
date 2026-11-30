@@ -10,6 +10,7 @@ import {
   mirrorFoodToHealth,
   nutritionEnabled,
   removeFoodFromHealth,
+  syncFood,
   syncHealth,
 } from "@/lib/healthkit/sync";
 
@@ -171,6 +172,34 @@ describe("food in", () => {
     n.nutritionSamples.mockClear();
     await syncHealth({ force: true });
     expect(n.nutritionSamples).toHaveBeenCalledWith("calories", undefined, expect.any(Date));
+  });
+});
+
+describe("background runs", () => {
+  it("a non-interactive sync never shows the permission sheet", async () => {
+    await connect({ nutrition: true });
+    await AsyncStorage.setItem("cadence.hk.permissions_version", "1"); // outdated: would re-ask
+    n.requestPermissions.mockClear();
+    await syncHealth({ force: true, interactive: false });
+    expect(n.requestPermissions).not.toHaveBeenCalled();
+    await syncHealth({ force: true });
+    expect(n.requestPermissions).toHaveBeenCalledTimes(1);
+  });
+
+  it("concurrent syncs share one run", async () => {
+    await connect({ nutrition: true });
+    const [r1, r2] = [syncFood(), syncFood()];
+    expect(r1).toBe(r2);
+    await r1;
+    expect(n.foodCorrelations).toHaveBeenCalledTimes(1);
+    const [h1, h2] = [syncHealth({ force: true }), syncHealth({ force: true })];
+    expect(h1).toBe(h2);
+    await h1;
+  });
+
+  it("food sync is off until turned on", async () => {
+    await connect();
+    await expect(syncFood()).resolves.toEqual({ skipped: "off", foodUpdated: [], errors: [] });
   });
 });
 

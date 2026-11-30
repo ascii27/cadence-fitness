@@ -5,6 +5,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
+import { enableBackgroundSync } from "./background";
 import { available } from "./native";
 import { connect, nutritionEnabled, syncHealth } from "./sync";
 
@@ -32,6 +33,7 @@ export function useFoodHealthSync(refreshKey: unknown = 0) {
         return;
       }
       setEnabled(true);
+      await enableBackgroundSync(); // start waking on food from other apps
       await syncHealth({ force: true });
       qc.invalidateQueries({ queryKey: ["food-day"] });
       qc.invalidateQueries({ queryKey: ["food-recent"] });

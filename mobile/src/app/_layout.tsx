@@ -8,7 +8,12 @@ import { Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider, gate, useAuth } from "@/lib/auth";
+import { enableBackgroundSync } from "@/lib/healthkit/background";
 import { COLORS } from "@/lib/format";
+
+// Subscribe to HealthKit background delivery as early as possible: on a
+// background launch, events queued natively are delivered once this runs.
+void enableBackgroundSync();
 
 function RootNavigator() {
   const { status, user } = useAuth();

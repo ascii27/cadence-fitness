@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { COLORS } from "@/lib/format";
 import { available as healthAvailable } from "@/lib/healthkit/native";
 import { connect, isConnected, lastSyncAt, syncHealth } from "@/lib/healthkit/sync";
+import { enableBackgroundSync } from "@/lib/healthkit/background";
 import { useFoodHealthSync } from "@/lib/healthkit/useFoodHealthSync";
 import { useHealthSyncError } from "@/lib/healthkit/useHealthSyncError";
 import { invalidateDays, useUpdateProfile } from "@/lib/queries";
@@ -46,6 +47,7 @@ function HealthCard() {
         setMsg("Apple Health permission wasn't granted.");
         return;
       }
+      void enableBackgroundSync();
       const res = await syncHealth({ force: true });
       qc.invalidateQueries({ queryKey: ["vitals"] });
       qc.invalidateQueries({ queryKey: ["vitals-recent"] });

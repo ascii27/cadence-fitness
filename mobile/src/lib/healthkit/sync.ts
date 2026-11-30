@@ -134,7 +134,21 @@ export interface HealthSyncResult {
  * whole part fails the window isn't advanced or debounced, so the next
  * foreground retries it; a few unreadable types are reported but don't.
  */
-export async function syncHealth({ force = false, now = new Date() } = {}): Promise<HealthSyncResult> {
+let healthRun: Promise<HealthSyncResult> | null = null;
+
+/**
+ * `interactive: false` (background wakes) never shows Apple's permission sheet.
+ * Concurrent calls (foreground + a background wake) share one run.
+ */
+export function syncHealth(opts: { force?: boolean; now?: Date; interactive?: boolean } = {}): Promise<HealthSyncResult> {
+  if (healthRun) return healthRun;
+  healthRun = runSyncHealth(opts).finally(() => {
+    healthRun = null;
+  });
+  return healthRun;
+}
+
+async function runSyncHealth({ force = false, now = new Date(), interactive = true } = {}): Promise<HealthSyncResult> {
   const empty = { updated: [], activityUpdated: [], metricsUpdated: [], foodUpdated: [], errors: [] };
   if (!(await isConnected())) return { skipped: "not_connected", ...empty };
   const last = await lastSyncAt();
@@ -142,10 +156,12 @@ export async function syncHealth({ force = false, now = new Date() } = {}): Prom
     return { skipped: "debounced", ...empty };
   }
 
-  try {
-    await ensureCurrentPermissions();
-  } catch {
-    /* the reads below report anything that matters */
+  if (interactive) {
+    try {
+      await ensureCurrentPermissions();
+    } catch {
+      /* the reads below report anything that matters */
+    }
   }
 
   const today = todayISO();
@@ -246,20 +262,9 @@ export async function syncHealth({ force = false, now = new Date() } = {}): Prom
   }
 
   // Food has its own anchors and cursor, so a failure here never holds back the rest.
-  let foodUpdated: string[] = [];
-  if (await nutritionEnabled()) {
-    try {
-      foodUpdated = await syncFoodIn();
-    } catch (e) {
-      errors.push(`Food from Health: ${errorText(e)}`);
-    }
-    try {
-      const failed = await syncFoodOut(now);
-      if (failed) errors.push(`Couldn't save ${failed} food entr${failed === 1 ? "y" : "ies"} to Health`);
-    } catch (e) {
-      errors.push(`Food to Health: ${errorText(e)}`);
-    }
-  }
+  const food = await syncFood({ now });
+  const foodUpdated = food.foodUpdated;
+  errors.push(...food.errors);
 
   await setSyncError(errors.length ? errors.join(" · ") : null);
   if (!blocking) {
@@ -273,6 +278,49 @@ export async function syncHealth({ force = false, now = new Date() } = {}): Prom
 
 // ---- Food (ASC-86) ----
 const FOOD_BACKFILL_DAYS = 14;
+
+export interface FoodSyncResult {
+  skipped?: "off";
+  foodUpdated: string[];
+  errors: string[];
+}
+
+let foodRun: Promise<FoodSyncResult> | null = null;
+
+/**
+ * Food both ways: other apps' food in, Cadence entries out. Not debounced
+ * (it's cheap and runs on every food wake); concurrent calls share one run.
+ */
+export function syncFood({ now = new Date() }: { now?: Date } = {}): Promise<FoodSyncResult> {
+  if (foodRun) return foodRun;
+  foodRun = runSyncFood(now).finally(() => {
+    foodRun = null;
+  });
+  return foodRun;
+}
+
+async function runSyncFood(now: Date): Promise<FoodSyncResult> {
+  if (!(await isConnected()) || !(await nutritionEnabled())) return { skipped: "off", foodUpdated: [], errors: [] };
+  const errors: string[] = [];
+  let foodUpdated: string[] = [];
+  try {
+    foodUpdated = await syncFoodIn();
+  } catch (e) {
+    errors.push(`Food from Health: ${errorText(e)}`);
+  }
+  try {
+    const failed = await syncFoodOut(now);
+    if (failed) errors.push(`Couldn't save ${failed} food entr${failed === 1 ? "y" : "ies"} to Health`);
+  } catch (e) {
+    errors.push(`Food to Health: ${errorText(e)}`);
+  }
+  return { foodUpdated, errors };
+}
+
+/** Record errors from a food-only (background) sync; a later full sync clears them. */
+export async function recordSyncErrors(errors: string[]): Promise<void> {
+  if (errors.length) await setSyncError(errors.join(" · "));
+}
 const IMPORT_CHUNK = 500;
 const FEED_LIMIT = 500;
 const MIRRORED_MAX = 1000;

@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, UnauthorizedError } from "./api";
+import { disableBackgroundSync } from "./healthkit/background";
 import { clearHealthState } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import { loadToken, onTokenChange, setToken } from "./session";
@@ -52,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const wipeLocal = useCallback(async () => {
     qc.clear();
-    await Promise.all([queue.clear(), clearHealthState()]);
+    await Promise.all([queue.clear(), clearHealthState(), disableBackgroundSync()]);
   }, [qc]);
 
   // Boot: restore the token and fetch the user (cached user survives offline boot).
