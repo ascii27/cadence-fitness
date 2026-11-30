@@ -16,8 +16,11 @@ Data sources).
 
 ## Import filters
 
-* USDA: Foundation + SR Legacy in full; Branded rows with energy, protein, carbs and fat.
+* USDA: Foundation + SR Legacy in full. Branded: the newest release of each barcode
+  (FDC keeps every release), discontinued products skipped.
 * Open Food Facts: every product sold in Japan with energy and macros; other
   countries only when scanned by at least `--min-scans` (default 5) people.
 * MEXT: every food in the main table (表全体).
 * All sources: rows must have energy, protein, carbs and fat.
+* Refreshing later: pass every file of a source in one run with `--prune` to drop
+  rows the new release no longer has.

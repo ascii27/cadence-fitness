@@ -140,3 +140,32 @@ def test_mext_import(tmp_path):
     assert (rice.calories, rice.protein_g, rice.fat_g, rice.sodium_mg) == (156, 2.5, 0.3, 0)
     c = make_user_client()
     assert len(c.get("/api/food/search?q=精白米").json()) == 2
+
+
+def test_usda_branded_dedupes_by_barcode_and_prunes(tmp_path):
+    def build(path, products):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("food.csv", _csv([{"fdc_id": fid, "data_type": "branded_food", "description": f"Cereal {fid}"}
+                                          for fid, *_ in products]))
+            z.writestr("food_nutrient.csv", _csv([
+                {"id": f"{fid}{n}", "fdc_id": fid, "nutrient_id": n, "amount": "10"}
+                for fid, *_ in products for n in ("1008", "1003", "1005", "1004")]))
+            z.writestr("branded_food.csv", _csv([
+                {"fdc_id": fid, "brand_owner": "Acme", "brand_name": "", "gtin_upc": gtin, "available_date": date,
+                 "discontinued_date": disc, "serving_size": "30", "serving_size_unit": "g",
+                 "household_serving_fulltext": "1 cup"} for fid, gtin, date, disc in products]))
+        return path
+
+    first = build(tmp_path / "a.zip", [
+        ("10", "0001", "2021-01-01", ""), ("11", "0001", "2023-05-01", ""),  # same product, newer release wins
+        ("12", "0002", "2022-01-01", ""), ("13", "0003", "2022-01-01", "2023-01-01"),  # discontinued
+    ])
+    food_import.main(["usda", str(first)])
+    with SessionLocal() as db:
+        assert sorted(db.execute(select(Food.source_id)).scalars()) == ["11", "12"]
+
+    # A newer release: product 0001 has a new fdc_id; 0002 is gone. --prune removes stale rows.
+    second = build(tmp_path / "b.zip", [("20", "0001", "2024-02-01", "")])
+    food_import.main(["usda", str(second), "--prune"])
+    with SessionLocal() as db:
+        assert sorted(db.execute(select(Food.source_id)).scalars()) == ["20"]

@@ -61,8 +61,9 @@ def _ok(row: dict) -> bool:
     return all(row.get(k) is not None for k in ("calories", "protein_g", "carbs_g", "fat_g")) and bool(row.get("name"))
 
 
-def upsert(rows: Iterable[dict]) -> int:
-    """Insert or update rows on (source, source_id). Returns the number written."""
+def upsert(rows: Iterable[dict], seen: set[str] | None = None) -> int:
+    """Insert or update rows on (source, source_id). Returns the number written.
+    `seen` collects the source_ids written (for --prune)."""
     n = 0
     batch: list[dict] = []
     cols = {c.name for c in Food.__table__.columns} - {"id", "updated_at"}
@@ -89,6 +90,8 @@ def upsert(rows: Iterable[dict]) -> int:
                 if row.get(k) is not None:
                     row[k] = round(float(row[k]), 3)
             batch.append(row)
+            if seen is not None:
+                seen.add(row["source_id"])
             n += 1
             if len(batch) >= BATCH:
                 flush(conn)
@@ -151,9 +154,34 @@ def usda_rows(path: Path) -> Iterator[dict]:
                 "source": "usda", "source_id": r["fdc_id"], "name": r.get("description") or "",
                 "country": "us", "_type": r["data_type"],
             }
-    log.info("%s: %d foods", path.name, len(foods))
     if not foods:
         return
+
+    # Branded: FDC keeps every release of a product, so one barcode appears many
+    # times. Keep the newest release per barcode and skip discontinued products.
+    # Done before the nutrient pass so the dropped rows never take memory.
+    branded: dict[str, dict] = {}
+    newest: dict[str, tuple[str, str]] = {}
+    for r in src.rows("branded_food.csv"):
+        fid = r["fdc_id"]
+        if fid not in foods:
+            continue
+        if (r.get("discontinued_date") or "").strip():
+            del foods[fid]
+            continue
+        gtin = (r.get("gtin_upc") or "").strip() or f"fdc:{fid}"
+        stamp = (r.get("available_date") or r.get("modified_date") or "", fid)
+        prev = newest.get(gtin)
+        if prev is None or stamp > prev:
+            if prev is not None:
+                foods.pop(prev[1], None)
+                branded.pop(prev[1], None)
+            newest[gtin] = stamp
+            branded[fid] = {k: r.get(k) for k in ("brand_name", "brand_owner", "serving_size", "serving_size_unit", "household_serving_fulltext")}
+        else:
+            foods.pop(fid, None)
+    del newest
+    log.info("%s: %d foods", path.name, len(foods))
 
     fallback: dict[str, float] = {}
     for r in src.rows("food_nutrient.csv"):
@@ -173,8 +201,8 @@ def usda_rows(path: Path) -> Iterator[dict]:
             foods[fdc_id]["calories"] = kcal
 
     # Branded: brand and label serving (nutrients are per 100 g or 100 ml).
-    for r in src.rows("branded_food.csv"):
-        f = foods.get(r["fdc_id"])
+    for fid, r in branded.items():
+        f = foods.get(fid)
         if f is None:
             continue
         f["brand"] = _titlecase_brand(r.get("brand_name") or r.get("brand_owner"))
@@ -314,6 +342,17 @@ def mext_rows(path: Path) -> Iterator[dict]:
 
 
 # ---- CLI ----
+def prune(source: str, seen: set[str]) -> int:
+    """Delete `source` rows this run didn't write (products gone from a newer release).
+    Logged entries are copies, so they keep their numbers."""
+    with SessionLocal() as db:
+        ids = [sid for sid in db.execute(select(Food.source_id).where(Food.source == source)).scalars() if sid not in seen]
+        for i in range(0, len(ids), 500):
+            db.query(Food).filter(Food.source == source, Food.source_id.in_(ids[i : i + 500])).delete(synchronize_session=False)
+        db.commit()
+    return len(ids)
+
+
 def stats() -> dict:
     with SessionLocal() as db:
         by_source = dict(db.execute(select(Food.source, func.count()).group_by(Food.source)).all())
@@ -334,19 +373,25 @@ def main(argv: list[str] | None = None) -> None:
     o.add_argument("--countries", default="", help="comma-separated OFF country names to keep in full, e.g. united-states")
     m = sub.add_parser("mext", help="MEXT 本表 Excel file")
     m.add_argument("path", type=Path)
+    for sp in (u, o, m):
+        sp.add_argument("--prune", action="store_true",
+                        help="delete this source's rows not in this run (pass every file of the source at once)")
     sub.add_parser("stats", help="row counts and DB size")
     args = p.parse_args(argv)
 
     migrate()
+    seen: set[str] = set()
     if args.cmd == "usda":
-        n = sum(upsert(usda_rows(path)) for path in args.paths)
+        n = sum(upsert(usda_rows(path), seen) for path in args.paths)
     elif args.cmd == "off":
         countries = {c.strip() for c in args.countries.split(",") if c.strip()}
-        n = upsert(off_rows(args.path, args.min_scans, countries))
+        n = upsert(off_rows(args.path, args.min_scans, countries), seen)
     elif args.cmd == "mext":
-        n = upsert(mext_rows(args.path))
+        n = upsert(mext_rows(args.path), seen)
     else:
         n = None
+    if n is not None and args.prune:
+        log.info("Pruned %d %s rows no longer in the source", prune(args.cmd, seen), args.cmd)
     if n is not None:
         log.info("Upserted %d rows; rebuilding search index", n)
         with SessionLocal() as db:
