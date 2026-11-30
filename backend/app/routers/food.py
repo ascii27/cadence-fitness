@@ -3,8 +3,9 @@ saved meals (with photos) and photo/label estimates.
 
 Every route acts on one user: the signed-in user, or — with the Eva key — the
 Eva-coached user named by `?user_id=` (default the owner). Every query filters
-by that user. Nothing here is sent to Jester; Eva and hermes read and write
-through these same endpoints.
+by that user. Eva and hermes read and write through these same endpoints, and
+every entry create, edit and delete lands in the Eva changes feed
+(`food_logged` / `food_deleted`, ASC-63) for Eva-coached users.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ from ..schemas_food import (
     SavedMealOut,
     SavedMealPatch,
 )
-from ..services import food
+from ..services import food, outbox
 from ..services.food_estimate import EstimateError, estimate as run_estimate, sniff_image_type
 
 router = APIRouter(prefix="/api/food", tags=["food"])
@@ -102,6 +103,8 @@ async def create_entry(
     data["local_date"] = body.local_date or food.local_date_for(user, body.logged_at)
     entry = FoodEntry(user_id=user.user_id, **data)
     db.add(entry)
+    db.flush()
+    outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(entry))
     db.commit()
     db.refresh(entry)
     response.status_code = 201
@@ -136,6 +139,8 @@ async def patch_entry(
     if dismissed is not None:
         e.dismissed_at = utcnow() if dismissed else None
     e.updated_at = utcnow()
+    db.flush()
+    outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(e))
     db.commit()
     db.refresh(e)
     return FoodEntryOut.model_validate(e)
@@ -148,6 +153,7 @@ async def delete_entry(entry_id: str, user: User = Depends(acting_user), db: Ses
     if e.deleted_at is None:
         e.deleted_at = utcnow()
         e.updated_at = e.deleted_at
+        outbox.enqueue(db, user, "food_deleted", outbox.food_deleted_payload(e))
         db.commit()
     return {"ok": True}
 
@@ -390,6 +396,9 @@ async def log_meal(
         )
         db.add(e)
         entries.append(e)
+    db.flush()
+    for e in entries:
+        outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(e))
     db.commit()
     return [FoodEntryOut.model_validate(e) for e in entries]
 

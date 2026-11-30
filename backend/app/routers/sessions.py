@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import require_user
+from ..auth import acting_user, require_user
 from ..db import get_db
 from ..models import SessionLog, User, utcnow
 from ..schemas import (
@@ -239,7 +239,7 @@ def _parse(date_str: str):
 @router.post("/log", response_model=LogSaveResult)
 async def create_log(
     body: LogCreateIn,
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
 ) -> LogSaveResult:
     try:
@@ -316,7 +316,7 @@ async def create_log(
 async def patch_log(
     log_id: str,
     body: LogPatchIn,
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
 ) -> SessionLogOut:
     logentry = db.get(SessionLog, log_id)
@@ -326,6 +326,9 @@ async def patch_log(
     data = body.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(logentry, key, value)
+    db.flush()
+    # Same kind as a fresh log: consumers upsert by log_id (ASC-63).
+    outbox.enqueue(db, user, "workout_logged", outbox.workout_logged_payload(logentry))
     db.commit()
     db.refresh(logentry)
     return SessionLogOut.model_validate(logentry)
@@ -333,7 +336,7 @@ async def patch_log(
 
 @router.get("", response_model=list[SessionLogOut])
 async def list_logs(
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
     session_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),

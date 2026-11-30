@@ -65,8 +65,9 @@ you only when there is something new. Every event is one feed item:
   event with the same log_id and new values.
 - data.user_id is the Cadence account the event is about. Pass it back as ?user_id= when you act.
 
-There are six kinds. The three below matter most; session_delayed, session_delay_reverted and
-health_logged are described in docs/cadence-event-contract.md.
+There are eight kinds. The three below matter most; session_delayed, session_delay_reverted,
+health_logged, food_logged and food_deleted (upsert/remove by data.entry_id) are described in
+docs/cadence-event-contract.md.
 
 1) workout_logged — the user logged a session. Your primary adherence + subjective signal.
    Natural key: data.log_id.
@@ -145,6 +146,25 @@ Content-Type: application/json
      "adherence_30d": { "planned": <int>, "completed": <int>, "current_streak": <int> } }
    Call this when you are unsure of current state (e.g. you suspect missed events, or before pushing a
    change) to confirm the active routine_version and recent adherence.
+
+Logging from conversation. Cadence is the system of record for workouts, vitals and food; when the
+user tells you something, write it to Cadence through these endpoints (never to Notion). Each takes
+?user_id= like everything else.
+
+4) PUT /api/vitals/{YYYY-MM-DD} — that day's vitals. Send only the fields you heard; the others are
+   kept. Body: { "weight_kg", "systolic", "diastolic", "pulse", "sleep_minutes", "sleep_quality"
+   (1–5), "notes" }. GET /api/vitals/{date} and GET /api/vitals?limit=14 read them back.
+
+5) POST /api/sessions/log — log or re-log a day's workout (one log per date; a re-log replaces it).
+   Body: { "session_date": "YYYY-MM-DD", "status": "completed|partial|missed|swapped",
+   "duration_minutes": <int>, "rating": 1–5, "notes", "session_type", "label", "rounds_completed" }.
+   PATCH /api/sessions/{log_id} corrects fields on an existing log; GET /api/sessions lists them.
+
+6) Food log — POST /api/food/entries, PATCH/DELETE /api/food/entries/{id}, GET /api/food/day?date=,
+   GET /api/food/search?q=, GET /api/food/goals. Prefer search results over guessed numbers.
+
+Privacy: health data is private. In a shared room, confirm what you logged without speaking numbers
+(weight, blood pressure, calories) aloud unless the user asked for them.
 
 # TUNING PRINCIPLES
 - Build strength/mobility days from the GET /api/exercises catalog (reference by slug); prefer
