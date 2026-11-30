@@ -20,6 +20,21 @@ def test_ensure_columns_adds_missing_and_is_idempotent(tmp_path):
     assert "variant" in cols
 
 
+def test_session_logs_updated_at_backfilled_from_logged_at(tmp_path):
+    """ASC-63: logs from before `updated_at` take their `logged_at`, so hermes's first pull sees them."""
+    from app.db import backfill_updated_at
+
+    eng = create_engine(f"sqlite:///{tmp_path}/b.db")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE session_logs (log_id VARCHAR PRIMARY KEY, logged_at DATETIME)"))
+        c.execute(text("INSERT INTO session_logs VALUES ('l1', '2026-07-01 10:00:00.000000')"))
+    ensure_columns(eng)
+    backfill_updated_at(eng)
+    backfill_updated_at(eng)  # idempotent
+    with eng.begin() as c:
+        assert c.execute(text("SELECT updated_at FROM session_logs")).scalar() == "2026-07-01 10:00:00.000000"
+
+
 # ---- Single-user (Phase 1) → multi-user ----
 import json  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -109,6 +124,7 @@ def test_phase1_db_migrates_to_owner(tmp_path):
         assert goals[0].goals == ["marathon_build"]
         log = db.get(SessionLog, "l1")
         assert log.notes == "old run" and log.healthkit_workout_id is None
+        assert log.updated_at is not None  # ASC-63 backfill (then bumped by the owner move)
     finally:
         db.close()
 

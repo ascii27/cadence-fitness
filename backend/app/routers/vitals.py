@@ -2,6 +2,10 @@
 
 Namespaced under /api/vitals to avoid the /api/health healthcheck. The
 user-facing tab is labelled "Health".
+
+Reads and manual saves also take the Eva key (`?user_id=`, default the owner),
+so Eva can log vitals from conversation (ASC-63). The Apple Health import is
+the app's alone.
 """
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ..auth import require_user
+from ..auth import acting_user, require_user
 from ..db import get_db
 from ..models import User
 from ..schemas import HealthEntryIn, HealthEntryOut, VitalsImportIn, VitalsImportOut
@@ -29,7 +33,7 @@ def _parse(date_str: str) -> str:
 
 @router.get("", response_model=list[HealthEntryOut])
 async def list_entries(
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
     limit: int = Query(default=14, ge=1, le=200),
 ) -> list[HealthEntryOut]:
@@ -62,7 +66,7 @@ async def import_entries(
 @router.get("/{entry_date}", response_model=HealthEntryOut | None)
 async def get_entry(
     entry_date: str,
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
 ) -> HealthEntryOut | None:
     iso = _parse(entry_date)
@@ -74,7 +78,7 @@ async def get_entry(
 async def save_entry(
     entry_date: str,
     body: HealthEntryIn,
-    user: User = Depends(require_user),
+    user: User = Depends(acting_user),
     db: Session = Depends(get_db),
 ) -> HealthEntryOut:
     iso = _parse(entry_date)

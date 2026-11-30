@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     # Eva inbound. No default: unset closes every Eva route (503).
     eva_app_key: str = ""
+    # hermes knowledge-base pull (ASC-63): read-only, opens only GET /api/hermes/*.
+    # Unset → only the Eva key can read those routes.
+    hermes_read_key: str = ""
 
     # Food log (ASC-62)
     # Photo + label estimates (Anthropic vision). Unset key → estimate returns 503.

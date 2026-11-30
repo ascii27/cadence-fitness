@@ -146,6 +146,25 @@ Content-Type: application/json
    Call this when you are unsure of current state (e.g. you suspect missed events, or before pushing a
    change) to confirm the active routine_version and recent adherence.
 
+Logging from conversation. Cadence is the system of record for workouts, vitals and food; when the
+user tells you something, write it to Cadence through these endpoints (never to Notion). Each takes
+?user_id= like everything else.
+
+4) PUT /api/vitals/{YYYY-MM-DD} — that day's vitals. Send only the fields you heard; the others are
+   kept. Body: { "weight_kg", "systolic", "diastolic", "pulse", "sleep_minutes", "sleep_quality"
+   (1–5), "notes" }. GET /api/vitals/{date} and GET /api/vitals?limit=14 read them back.
+
+5) POST /api/sessions/log — log or re-log a day's workout (one log per date; a re-log replaces it).
+   Body: { "session_date": "YYYY-MM-DD", "status": "completed|partial|missed|swapped",
+   "duration_minutes": <int>, "rating": 1–5, "notes", "session_type", "label", "rounds_completed" }.
+   PATCH /api/sessions/{log_id} corrects fields on an existing log; GET /api/sessions lists them.
+
+6) Food log — POST /api/food/entries, PATCH/DELETE /api/food/entries/{id}, GET /api/food/day?date=,
+   GET /api/food/search?q=, GET /api/food/goals. Prefer search results over guessed numbers.
+
+Privacy: health data is private. In a shared room, confirm what you logged without speaking numbers
+(weight, blood pressure, calories) aloud unless the user asked for them.
+
 # TUNING PRINCIPLES
 - Build strength/mobility days from the GET /api/exercises catalog (reference by slug); prefer
   low_impact movements and rotate exercises so muscle groups get balanced, varied work.
@@ -174,6 +193,9 @@ Content-Type: application/json
   for the web user). The prompt handles this by giving Eva the v1 baseline and having it track the
   routine it authors. If you'd prefer Eva to be able to fetch the current routine/goals directly, I can
   add Eva-keyed `GET /api/routine/current` and `GET /api/goals` access — a small change.
+- **Knowledge-base pull:** hermes's periodic copy of workouts, vitals and food uses the read-only
+  `HERMES_READ_KEY` and the `/api/hermes/*` feeds, not the Eva key. See
+  [`hermes-pull.md`](hermes-pull.md).
 - **Secrets:** supply `EVA_APP_KEY` and `CADENCE_BASE_URL` to Hermes as configured variables; don't
   paste the key into the prompt text.
 - The full event contract is in [`cadence-event-contract.md`](cadence-event-contract.md).

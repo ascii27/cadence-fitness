@@ -130,6 +130,7 @@ class SessionLogOut(BaseModel):
     day_context: str = "normal"
     variant: Optional[str] = None
     healthkit_workout_id: Optional[str] = None
+    updated_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 

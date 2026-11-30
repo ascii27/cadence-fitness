@@ -4,6 +4,8 @@
 * Web app (until retired): Google OAuth session cookie, mapped to the owner user.
 * Eva: a static bearer key, matched exactly before any token lookup. Eva acts on a
   target user (`?user_id=`, default the owner) who must be `eva_coached`.
+* hermes (ASC-63): a separate read-only key that opens only the GET-only
+  `/api/hermes/*` feeds, so a leaked copy cannot write. Same user targeting as Eva.
 """
 from __future__ import annotations
 
@@ -63,6 +65,10 @@ def _is_eva(raw: str | None, settings: Settings) -> bool:
     return bool(settings.eva_app_key and raw and hmac.compare_digest(raw, settings.eva_app_key))
 
 
+def _is_hermes_reader(raw: str | None, settings: Settings) -> bool:
+    return bool(settings.hermes_read_key and raw and hmac.compare_digest(raw, settings.hermes_read_key))
+
+
 def _unauthorized(detail: str = "Not authenticated") -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
 
@@ -116,6 +122,28 @@ def eva_target_user(
     if not user.eva_coached:
         raise HTTPException(status_code=403, detail="User is not coached by Eva")
     return user
+
+
+def require_reader(request: Request, settings: Settings = Depends(get_settings)) -> bool:
+    """The hermes read-only key, or the Eva key, on the `/api/hermes/*` feeds.
+
+    Neither key configured → 503: closed, never open.
+    """
+    if not settings.hermes_read_key and not settings.eva_app_key:
+        raise HTTPException(status_code=503, detail="hermes access is not configured")
+    raw = _bearer(request)
+    if not (_is_hermes_reader(raw, settings) or _is_eva(raw, settings)):
+        raise _unauthorized("Invalid hermes key")
+    return True
+
+
+def reader_target_user(
+    _: bool = Depends(require_reader),
+    user_id: str | None = Query(default=None, description="Target user; defaults to the owner"),
+    db: Session = Depends(get_db),
+) -> User:
+    """The user a hermes feed reads: same rule as Eva (owner by default, coached only)."""
+    return eva_target_user(True, user_id, db)
 
 
 def require_user_or_eva(
