@@ -2,7 +2,7 @@ import Constants from "expo-constants";
 import { Link } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Switch, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button, Card, Choice, ErrorText, Eyebrow, H1, Screen } from "@/components/ui";
@@ -124,6 +124,47 @@ export default function SettingsScreen() {
           <Text className="text-ember">›</Text>
         </Pressable>
       </Link>
+
+      <Card className="gap-3">
+        <Eyebrow>Food</Eyebrow>
+        <Text className="text-sm text-muted">Amounts in the food log</Text>
+        <View className="flex-row gap-2">
+          {(["metric", "imperial"] as const).map((u) => (
+            <Choice
+              key={u}
+              label={u === "metric" ? "Metric (g, ml)" : "Imperial (oz, fl oz)"}
+              active={(user?.units_food ?? "metric") === u}
+              disabled={profile.isPending}
+              onPress={() => profile.mutate({ units_food: u })}
+            />
+          ))}
+        </View>
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-1">
+            <Text className="text-base text-text">Add workout calories to my goal</Text>
+            <Text className="text-xs text-faint">Active energy from the day&apos;s logged sessions raises that day&apos;s calorie target.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Add workout calories to my goal"
+            value={!!user?.workout_calories_adjust_target}
+            disabled={profile.isPending}
+            onValueChange={(v) => profile.mutate({ workout_calories_adjust_target: v })}
+            trackColor={{ true: COLORS.ember, false: COLORS.line }}
+          />
+        </View>
+        <Link href="/food/goals" asChild>
+          <Pressable className="flex-row items-center justify-between py-1">
+            <Text className="text-base text-text">Calorie & macro goals</Text>
+            <Text className="text-ember">›</Text>
+          </Pressable>
+        </Link>
+        <Link href="/food/sources" asChild>
+          <Pressable className="flex-row items-center justify-between py-1">
+            <Text className="text-base text-text">Food data sources</Text>
+            <Text className="text-ember">›</Text>
+          </Pressable>
+        </Link>
+      </Card>
 
       <HealthCard />
 

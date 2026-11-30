@@ -36,7 +36,15 @@
           "background": false
         }
       ],
-      "expo-font"
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cadence uses photos you pick to estimate a meal's calories or read a nutrition label.",
+          "cameraPermission": "Cadence uses the camera to photograph meals and nutrition labels so you can log food quickly.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

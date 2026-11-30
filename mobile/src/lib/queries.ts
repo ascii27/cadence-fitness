@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 
 import { api, isNetworkError } from "./api";
 import { todayISO } from "./format";
+import { sendQueuedFood } from "./food/queries";
 import { mirrorSessionToHealth } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import type {
@@ -219,10 +220,18 @@ export function useSaveGoals() {
   });
 }
 
+export type ProfilePatch = Partial<
+  Pick<
+    User,
+    | "display_name" | "units_weight" | "units_distance" | "timezone" | "step_goal" | "units_food"
+    | "workout_calories_adjust_target" | "height_cm" | "birth_date" | "sex" | "goal_weight_kg"
+  >
+>;
+
 export function useUpdateProfile(onUser: (u: User) => void) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Partial<Pick<User, "display_name" | "units_weight" | "units_distance" | "timezone" | "step_goal">>) =>
+    mutationFn: (body: ProfilePatch) =>
       api.patch<User>("/api/me/profile", body),
     onSuccess: (u, body) => {
       onUser(u);
@@ -231,6 +240,8 @@ export function useUpdateProfile(onUser: (u: User) => void) {
         invalidateDays(qc);
         qc.invalidateQueries({ queryKey: ["activity"] });
       }
+      // The workout setting changes each day's calorie target.
+      if (body.workout_calories_adjust_target !== undefined) qc.invalidateQueries({ queryKey: ["food-day"] });
     },
   });
 }
@@ -241,6 +252,10 @@ export function submitOnboarding(body: OnboardingInput): Promise<User> {
 
 /** Send one queued item. Queued log creates are mirrored to Health once they land. */
 export async function sendQueued(item: queue.QueuedItem): Promise<void> {
+  if (item.kind === "food_create" || item.kind === "food_patch" || item.kind === "food_delete") {
+    await sendQueuedFood(item);
+    return;
+  }
   if (item.kind === "create") {
     const result = await api.post<LogSaveResult>("/api/sessions/log", item.payload);
     try {
