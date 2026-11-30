@@ -7,8 +7,13 @@ import { quickAddEntry } from "@/lib/food/nutrition";
 import type { FoodDay } from "@/lib/food/types";
 import * as queue from "@/lib/offlineQueue";
 import { sendQueued } from "@/lib/queries";
+import { mirrorFoodToHealth, removeFoodFromHealth } from "@/lib/healthkit/sync";
 
-jest.mock("@/lib/healthkit/sync", () => ({ mirrorSessionToHealth: jest.fn() }));
+jest.mock("@/lib/healthkit/sync", () => ({
+  mirrorSessionToHealth: jest.fn(),
+  mirrorFoodToHealth: jest.fn(async () => undefined),
+  removeFoodFromHealth: jest.fn(async () => undefined),
+}));
 jest.mock("@/lib/api", () => {
   const actual = jest.requireActual("@/lib/api");
   return { ...actual, api: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), put: jest.fn(), delete: jest.fn(), upload: jest.fn() } };
@@ -71,5 +76,37 @@ describe("food writes offline", () => {
   it("a network failure keeps the item queued", async () => {
     api.delete.mockRejectedValue(new NetworkError("offline"));
     await expect(sendQueuedFood({ client_id: "c", created_at: 0, seq: 0, kind: "food_delete", entry_id: "fe_x1234567" })).rejects.toThrow();
+  });
+});
+
+describe("Apple Health write-back (ASC-86)", () => {
+  it("offline-queued entries write to Health after they sync, with the server's copy", async () => {
+    const e = quickAddEntry({ calories: 300 }, "lunch", "2026-11-30");
+    const saved = { ...e, updated_at: "2026-11-30T03:00:00Z", deleted_at: null };
+    api.post.mockResolvedValue(saved);
+    api.patch.mockResolvedValue({ ...saved, calories: 350 });
+    api.delete.mockResolvedValue({ ok: true });
+    await queue.enqueue({ kind: "food_create", payload: e });
+    await queue.enqueue({ kind: "food_patch", entry_id: e.id, payload: { calories: 350 } });
+    await queue.enqueue({ kind: "food_delete", entry_id: e.id });
+    expect(await queue.flush(sendQueued)).toEqual({ sent: 3, remaining: 0 });
+    expect(mirrorFoodToHealth).toHaveBeenNthCalledWith(1, saved);
+    expect(mirrorFoodToHealth).toHaveBeenNthCalledWith(2, expect.objectContaining({ calories: 350 }));
+    expect(removeFoodFromHealth).toHaveBeenCalledWith(e.id);
+  });
+
+  it("nothing is written to Health while the entry is still queued", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    api.post.mockRejectedValue(new NetworkError("offline"));
+    await logEntries(qc, [quickAddEntry({ calories: 300 }, "lunch", "2026-11-30")]);
+    expect(mirrorFoodToHealth).not.toHaveBeenCalled();
+  });
+
+  it("an online save mirrors the saved entry", async () => {
+    const qc = new QueryClient();
+    const e = quickAddEntry({ calories: 300 }, "lunch", "2026-11-30");
+    api.post.mockResolvedValue({ ...e, updated_at: "x" });
+    await logEntries(qc, [e]);
+    expect(mirrorFoodToHealth).toHaveBeenCalledWith(expect.objectContaining({ id: e.id }));
   });
 });

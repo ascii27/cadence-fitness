@@ -3,10 +3,11 @@ import { router } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
 
-import { Card, ErrorText, Eyebrow, Skeleton } from "@/components/ui";
+import { Button, Card, ErrorText, Eyebrow, Skeleton } from "@/components/ui";
 import { authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { setDraft } from "@/lib/food/draft";
+import { useFoodHealthSync } from "@/lib/healthkit/useFoodHealthSync";
 import { mealPhotoUrl, searchable, useFoodDay, useFoodSearch } from "@/lib/food/queries";
 import { lineNutrients, type ReviewLine } from "@/lib/food/review";
 import type { FoodDay, FoodEntry, FoodItem, Meal, SavedMeal, Totals } from "@/lib/food/types";
@@ -29,6 +30,17 @@ export function EstimateBadge({ confidence }: { confidence?: number | null }) {
     <View className="rounded px-1.5 py-0.5" style={{ backgroundColor: alpha(low ? COLORS.amber : COLORS.sky, 0.15) }}>
       <Text className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: low ? COLORS.amber : COLORS.sky }}>
         Estimate{low ? " · low" : ""}
+      </Text>
+    </View>
+  );
+}
+
+/** Entries another app wrote to Apple Health (ASC-86). */
+export function HealthBadge() {
+  return (
+    <View className="rounded px-1.5 py-0.5" style={{ backgroundColor: alpha(COLORS.rose, 0.15) }}>
+      <Text className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: COLORS.rose }}>
+        Apple Health
       </Text>
     </View>
   );
@@ -177,25 +189,29 @@ export function DaySummary({ day }: { day: FoodDay }) {
 
 function EntryRow({ entry, units }: { entry: FoodEntry; units: FoodUnits }) {
   const amount = entry.serving_description ?? formatAmount(entry.quantity, entry.unit_type, units);
+  const imported = entry.source === "healthkit";
+  const dismissed = !!entry.dismissed_at;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Edit ${entry.name}`}
+      accessibilityLabel={`${imported ? "Open" : "Edit"} ${entry.name}${dismissed ? " (dismissed)" : ""}`}
       onPress={() => {
         setDraft({ entry });
         router.push({ pathname: "/food/item", params: { entryId: entry.id } });
       }}
-      className="flex-row items-center justify-between border-t border-line py-3"
+      className={`flex-row items-center justify-between border-t border-line py-3 ${dismissed ? "opacity-50" : ""}`}
     >
       <View className="flex-1 pr-3">
         <Text className="text-base text-text" numberOfLines={1}>{entry.name}</Text>
         <View className="mt-1 flex-row flex-wrap items-center gap-2">
           {amount ? <Text className="text-xs text-faint">{amount}</Text> : null}
           {isEstimate(entry.source) && <EstimateBadge confidence={entry.confidence} />}
+          {imported && <HealthBadge />}
+          {dismissed && <Text className="text-[10px] uppercase tracking-widest text-faint">Dismissed · not counted</Text>}
           {entry.pending && <Text className="text-[10px] uppercase tracking-widest text-amber">Not synced</Text>}
         </View>
       </View>
-      <Text className="font-mono text-base text-muted">{kcal(entry.calories)}</Text>
+      <Text className={`font-mono text-base text-muted ${dismissed ? "line-through" : ""}`}>{kcal(entry.calories)}</Text>
     </Pressable>
   );
 }
@@ -235,8 +251,25 @@ export function FoodDaySection({ date }: { date: string }) {
   return (
     <View className="gap-4">
       <DaySummary day={day.data} />
+      <HealthFoodPrompt />
       {MEALS.map((m) => <MealSection key={m} meal={m} day={day.data} units={units} />)}
     </View>
+  );
+}
+
+/** Offer food sync with Apple Health until it's on (onboarding has already happened). */
+function HealthFoodPrompt() {
+  const food = useFoodHealthSync();
+  if (!food.available || food.enabled !== false) return null;
+  return (
+    <Card className="gap-3">
+      <Eyebrow>Apple Health</Eyebrow>
+      <Text className="text-sm text-muted">
+        Count meals you log in other apps (like MyFitnessPal), and save the food you log here to Health.
+      </Text>
+      <Button title="Sync food with Health" variant="secondary" loading={food.busy} onPress={() => void food.enable()} />
+      {food.error && <ErrorText>{food.error}</ErrorText>}
+    </Card>
   );
 }
 

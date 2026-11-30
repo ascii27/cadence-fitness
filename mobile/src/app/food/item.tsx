@@ -2,14 +2,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 
-import { EstimateBadge, isEstimate, kcal, MealChips, NumberField, parseNum, TextField } from "@/components/food";
+import { EstimateBadge, HealthBadge, isEstimate, kcal, MealChips, NumberField, parseNum, TextField } from "@/components/food";
 import { Button, Card, Choice, ErrorText, Eyebrow } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { getDraft } from "@/lib/food/draft";
 import { describeServing, entryFromItem, mealForTime, scaleNutrients } from "@/lib/food/nutrition";
 import { useDeleteFoodEntry, useLogFood, useUpdateFoodEntry } from "@/lib/food/queries";
 import type { FoodEntry, FoodItem, Meal, Nutrients } from "@/lib/food/types";
-import { MEALS } from "@/lib/food/types";
+import { MEAL_LABEL, MEALS } from "@/lib/food/types";
 import { amountUnit, formatBasis, fromDisplayAmount, toDisplayAmount } from "@/lib/food/units";
 import { todayISO } from "@/lib/format";
 
@@ -69,6 +69,9 @@ export default function FoodItemScreen() {
     !item ? "" : mode === "servings" ? "1" : String(toDisplayAmount(startAmount, item.unit_type, units)),
   );
   const [name, setName] = useState(editing?.name ?? "");
+  // Apple Health imports are read-only until the user chooses to edit (ASC-86).
+  const imported = editing?.source === "healthkit";
+  const [unlocked, setUnlocked] = useState(!imported);
 
   const log = useLogFood();
   const update = useUpdateFoodEntry();
@@ -126,7 +129,51 @@ export default function FoodItemScreen() {
     router.back();
   }
 
+  async function setDismissed(dismissed: boolean) {
+    if (!editing) return;
+    await update.mutateAsync({ entry: editing, patch: { dismissed } });
+    router.back();
+  }
+
   const error = log.error ?? update.error ?? remove.error;
+  if (editing && !unlocked) {
+    const dismissed = !!editing.dismissed_at;
+    return (
+      <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-5 pb-16 pt-3">
+        <View className="gap-1">
+          <Text className="text-xl font-semibold text-text">{editing.name}</Text>
+          <View className="flex-row flex-wrap items-center gap-2">
+            <HealthBadge />
+            <Text className="text-sm text-faint">{MEAL_LABEL[editing.meal]}</Text>
+            {editing.edited_at && <Text className="text-sm text-faint">· Edited</Text>}
+          </View>
+          {editing.notes ? <Text className="mt-1 text-sm text-muted">{editing.notes}</Text> : null}
+        </View>
+        <Card className="gap-4">
+          <View className="items-center">
+            <Eyebrow>Calories</Eyebrow>
+            <Text className={`mt-1 font-mono text-4xl font-bold text-text ${dismissed ? "line-through opacity-50" : ""}`}>
+              {kcal(editing.calories)}
+            </Text>
+          </View>
+          <NutrientRow n={editing} />
+        </Card>
+        <Text className="text-sm text-muted">
+          {dismissed
+            ? "Dismissed: this entry isn't counted in your totals, and later syncs won't bring it back."
+            : "Logged in another app. If you also logged this meal here, dismiss this copy so it isn't counted twice."}
+        </Text>
+        {error && <ErrorText>{error.message}</ErrorText>}
+        <Button
+          title={dismissed ? "Count it again" : "Dismiss (don't count)"}
+          variant={dismissed ? "primary" : "secondary"}
+          loading={update.isPending}
+          onPress={() => void setDismissed(!dismissed)}
+        />
+        <Button title="Edit" variant="ghost" onPress={() => setUnlocked(true)} />
+      </ScrollView>
+    );
+  }
   return (
     <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-5 pb-16 pt-3" keyboardShouldPersistTaps="handled">
       <View className="gap-1">
@@ -143,6 +190,7 @@ export default function FoodItemScreen() {
             </Text>
           )}
           {editing && isEstimate(editing.source) && <EstimateBadge confidence={editing.confidence} />}
+          {imported && <HealthBadge />}
         </View>
       </View>
 

@@ -90,7 +90,7 @@ describe("sessions out", () => {
 });
 
 describe("health sync", () => {
-  const empty = { updated: [], activityUpdated: [], metricsUpdated: [], errors: [] };
+  const empty = { updated: [], activityUpdated: [], metricsUpdated: [], foodUpdated: [], errors: [] };
 
   it("imports vitals days with data and is debounced", async () => {
     n.bodyMassKg.mockResolvedValueOnce([{ startDate: new Date(2026, 6, 10, 7), endDate: new Date(2026, 6, 10, 7), quantity: 80 }]);

@@ -42,6 +42,8 @@ export interface FoodEntryPatch extends Nutrients {
   quantity?: number | null;
   serving_description?: string | null;
   notes?: string | null;
+  /** Stop or resume counting an entry (imported duplicates). Not an edit. */
+  dismissed?: boolean;
 }
 
 export interface FoodEntry extends Nutrients {
@@ -59,6 +61,10 @@ export interface FoodEntry extends Nutrients {
   food_ref: string | null;
   external_id: string | null;
   notes: string | null;
+  /** Set while the entry isn't counted (e.g. an imported duplicate). */
+  dismissed_at?: string | null;
+  /** Set once the user changed it; Apple Health never overwrites it then. */
+  edited_at?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

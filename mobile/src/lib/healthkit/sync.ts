@@ -1,13 +1,16 @@
 /**
  * Apple Health sync orchestration: vitals, every catalog reading (see
  * catalog.ts) and daily activity in, workouts in
- * (for Today and the Log screen), sessions out. Sync state lives in AsyncStorage and is cleared on
- * sign-out.
+ * (for Today and the Log screen), sessions out, and (once turned on) food
+ * nutrition both ways (ASC-86). Sync state lives in AsyncStorage and is
+ * cleared on sign-out.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { api } from "../api";
 import { BUNDLE_ID } from "../config";
+import type { FoodEntry } from "../food/types";
+import { NUTRIENT_KEYS } from "../food/types";
 import { isoAddDays, localDate, todayISO } from "../format";
 import type { LogPatch, SessionLog, VitalsImportResult } from "../types";
 import { MINDFUL_METRIC, metricsForIos, SLEEP_METRICS } from "./catalog";
@@ -28,12 +31,20 @@ import {
   type PlainWorkout,
 } from "./mapping";
 import * as hk from "./native";
+import { decideFoodWrite, groupNutrition, type HealthFoodImport } from "./nutrition";
 
 const K_CONNECTED = "cadence.hk.connected";
 const K_LAST_DATE = "cadence.hk.last_synced_date";
 const K_LAST_AT = "cadence.hk.last_sync_at";
 const K_LAST_ERROR = "cadence.hk.last_error";
 const K_PERMS = "cadence.hk.permissions_version";
+// Food sync (ASC-86): opt-in flag, per-type read anchors, write-back cursor,
+// and which entry versions are already in Health.
+const K_NUTRITION = "cadence.hk.nutrition";
+const K_NUTRITION_ANCHORS = "cadence.hk.nutrition_anchors";
+const K_FOOD_OUT_CURSOR = "cadence.hk.food_out_cursor";
+const K_FOOD_MIRRORED = "cadence.hk.food_mirrored";
+const FOOD_KEYS = [K_NUTRITION, K_NUTRITION_ANCHORS, K_FOOD_OUT_CURSOR, K_FOOD_MIRRORED];
 
 export const SYNC_DEBOUNCE_MS = 10 * 60 * 1000;
 
@@ -41,23 +52,33 @@ export async function isConnected(): Promise<boolean> {
   return hk.available() && (await AsyncStorage.getItem(K_CONNECTED)) === "1";
 }
 
-/** Ask for permissions (onboarding / Settings) and remember the user opted in. */
-export async function connect(): Promise<boolean> {
+/**
+ * Ask for permissions and remember the user opted in. `nutrition` adds food
+ * (read and write); Settings and the Food section pass it, onboarding doesn't.
+ */
+export async function connect({ nutrition = false }: { nutrition?: boolean } = {}): Promise<boolean> {
   if (!hk.available()) return false;
-  const ok = await hk.requestPermissions();
+  const withFood = nutrition || (await nutritionEnabled());
+  const ok = await hk.requestPermissions(withFood);
   if (ok) {
     await AsyncStorage.multiSet([
       [K_CONNECTED, "1"],
       [K_PERMS, String(hk.PERMISSIONS_VERSION)],
+      ...(withFood ? [[K_NUTRITION, "1"] as [string, string]] : []),
     ]);
   }
   return ok;
 }
 
+/** True once the user turned on food sync with Apple Health. */
+export async function nutritionEnabled(): Promise<boolean> {
+  return (await AsyncStorage.getItem(K_NUTRITION)) === "1";
+}
+
 /** Re-ask once after READ/SHARE gain types, so Apple shows the sheet for the new ones. */
 async function ensureCurrentPermissions(): Promise<void> {
   if (Number((await AsyncStorage.getItem(K_PERMS)) ?? "1") >= hk.PERMISSIONS_VERSION) return;
-  await hk.requestPermissions();
+  await hk.requestPermissions(await nutritionEnabled());
   await AsyncStorage.setItem(K_PERMS, String(hk.PERMISSIONS_VERSION));
 }
 
@@ -88,7 +109,7 @@ export async function lastSyncAt(): Promise<Date | null> {
 }
 
 export async function clearHealthState(): Promise<void> {
-  await AsyncStorage.multiRemove([K_CONNECTED, K_LAST_DATE, K_LAST_AT, K_LAST_ERROR, K_PERMS]);
+  await AsyncStorage.multiRemove([K_CONNECTED, K_LAST_DATE, K_LAST_AT, K_LAST_ERROR, K_PERMS, ...FOOD_KEYS]);
 }
 
 export interface HealthSyncResult {
@@ -99,6 +120,8 @@ export interface HealthSyncResult {
   activityUpdated: string[];
   /** Dates whose other Health readings changed. */
   metricsUpdated: string[];
+  /** Dates whose food entries changed (imports from other apps). */
+  foodUpdated: string[];
   /** One message per part that failed (vitals, activity). Also stored for the UI. */
   errors: string[];
 }
@@ -112,7 +135,7 @@ export interface HealthSyncResult {
  * foreground retries it; a few unreadable types are reported but don't.
  */
 export async function syncHealth({ force = false, now = new Date() } = {}): Promise<HealthSyncResult> {
-  const empty = { updated: [], activityUpdated: [], metricsUpdated: [], errors: [] };
+  const empty = { updated: [], activityUpdated: [], metricsUpdated: [], foodUpdated: [], errors: [] };
   if (!(await isConnected())) return { skipped: "not_connected", ...empty };
   const last = await lastSyncAt();
   if (!force && last && now.getTime() - last.getTime() < SYNC_DEBOUNCE_MS) {
@@ -222,6 +245,22 @@ export async function syncHealth({ force = false, now = new Date() } = {}): Prom
     blocking = true;
   }
 
+  // Food has its own anchors and cursor, so a failure here never holds back the rest.
+  let foodUpdated: string[] = [];
+  if (await nutritionEnabled()) {
+    try {
+      foodUpdated = await syncFoodIn();
+    } catch (e) {
+      errors.push(`Food from Health: ${errorText(e)}`);
+    }
+    try {
+      const failed = await syncFoodOut(now);
+      if (failed) errors.push(`Couldn't save ${failed} food entr${failed === 1 ? "y" : "ies"} to Health`);
+    } catch (e) {
+      errors.push(`Food to Health: ${errorText(e)}`);
+    }
+  }
+
   await setSyncError(errors.length ? errors.join(" · ") : null);
   if (!blocking) {
     await AsyncStorage.multiSet([
@@ -229,7 +268,144 @@ export async function syncHealth({ force = false, now = new Date() } = {}): Prom
       [K_LAST_AT, String(now.getTime())],
     ]);
   }
-  return { updated, activityUpdated, metricsUpdated, errors };
+  return { updated, activityUpdated, metricsUpdated, foodUpdated, errors };
+}
+
+// ---- Food (ASC-86) ----
+const FOOD_BACKFILL_DAYS = 14;
+const IMPORT_CHUNK = 500;
+const FEED_LIMIT = 500;
+const MIRRORED_MAX = 1000;
+
+/**
+ * Other apps' nutrition in: read every nutrient and food correlation since the
+ * last anchors (first time: the last 14 days), group into entries, push in one
+ * idempotent call, then advance the anchors. Returns the dates that changed.
+ */
+async function syncFoodIn(): Promise<string[]> {
+  const anchors = JSON.parse((await AsyncStorage.getItem(K_NUTRITION_ANCHORS)) ?? "{}") as Record<string, string>;
+  const since = localDate(isoAddDays(todayISO(), -(FOOD_BACKFILL_DAYS - 1)));
+  const [corr, ...perType] = await Promise.all([
+    hk.foodCorrelations(anchors.food, since),
+    ...NUTRIENT_KEYS.map((k) => hk.nutritionSamples(k, anchors[k], since)),
+  ]);
+  const entries = groupNutrition(
+    perType.flatMap((r) => r.items),
+    corr.items,
+    BUNDLE_ID,
+  );
+  const deleted = [...new Set([...corr.deleted, ...perType.flatMap((r) => r.deleted)])];
+  const dates = new Set<string>();
+  const post = async (chunk: HealthFoodImport[], gone: string[]) => {
+    const res = await api.post<{ dates: string[] }>("/api/food/entries/import", { entries: chunk, deleted: gone });
+    for (const d of res.dates) dates.add(d);
+  };
+  if (entries.length || deleted.length) {
+    for (let i = 0; i < Math.max(entries.length, 1); i += IMPORT_CHUNK) {
+      await post(entries.slice(i, i + IMPORT_CHUNK), i === 0 ? deleted : []);
+    }
+  }
+  const next: Record<string, string> = { food: corr.anchor };
+  NUTRIENT_KEYS.forEach((k, i) => (next[k] = perType[i].anchor));
+  await AsyncStorage.setItem(K_NUTRITION_ANCHORS, JSON.stringify(next));
+  return [...dates].sort();
+}
+
+type Mirrored = Record<string, string>;
+
+async function readMirrored(): Promise<Mirrored> {
+  try {
+    return JSON.parse((await AsyncStorage.getItem(K_FOOD_MIRRORED)) ?? "{}") as Mirrored;
+  } catch {
+    return {};
+  }
+}
+
+async function noteMirrored(id: string, version: string): Promise<void> {
+  const map = await readMirrored();
+  delete map[id];
+  map[id] = version;
+  const keys = Object.keys(map);
+  for (const k of keys.slice(0, Math.max(0, keys.length - MIRRORED_MAX))) delete map[k];
+  await AsyncStorage.setItem(K_FOOD_MIRRORED, JSON.stringify(map));
+}
+
+/** Bring Health in line with one entry: clear its earlier samples, then write it (or not). */
+async function applyFoodWrite(entry: FoodEntry, mirrored: Mirrored): Promise<boolean> {
+  const decision = decideFoodWrite(entry);
+  if (decision.action === "none") return false;
+  const version = decision.action === "delete" ? "deleted" : entry.updated_at;
+  if (mirrored[entry.id] === version) return false;
+  if (decision.action === "delete" && mirrored[entry.id] == null && !entry.deleted_at && !entry.dismissed_at) {
+    // Never written (no nutrients): nothing to remove.
+    return false;
+  }
+  await hk.deleteFood(entry.id);
+  if (decision.action === "write") {
+    await hk.saveFood(entry.id, entry.name, new Date(entry.logged_at), Date.now(), decision.samples);
+  }
+  await noteMirrored(entry.id, version);
+  return true;
+}
+
+/**
+ * Cadence entries out: everything changed since the cursor (first time: the
+ * last 14 days), so offline-queued, Eva and web entries reach Health too.
+ * Each entry is best-effort; returns how many failed.
+ */
+async function syncFoodOut(now: Date): Promise<number> {
+  let cursor =
+    (await AsyncStorage.getItem(K_FOOD_OUT_CURSOR)) ??
+    new Date(now.getTime() - FOOD_BACKFILL_DAYS * 86_400_000).toISOString();
+  let failed = 0;
+  for (let page = 0; page < 20; page++) {
+    const res = await api.get<{ entries: FoodEntry[]; next: string | null }>(
+      `/api/food/entries?updated_since=${encodeURIComponent(cursor)}&limit=${FEED_LIMIT}`,
+    );
+    const mirrored = await readMirrored();
+    for (const e of res.entries) {
+      try {
+        await applyFoodWrite(e, mirrored);
+      } catch {
+        failed += 1;
+      }
+    }
+    if (res.next) {
+      cursor = res.next;
+      await AsyncStorage.setItem(K_FOOD_OUT_CURSOR, cursor);
+    }
+    if (res.entries.length < FEED_LIMIT) break;
+  }
+  return failed;
+}
+
+async function foodSyncOn(): Promise<boolean> {
+  return (await isConnected()) && (await nutritionEnabled());
+}
+
+/**
+ * Right after the app saves or edits an entry, write it to Health (an edit
+ * replaces the earlier samples). Best-effort: Health never fails the save, and
+ * the next sync's catch-up retries anything missed.
+ */
+export async function mirrorFoodToHealth(entry: FoodEntry): Promise<void> {
+  try {
+    if (!(await foodSyncOn())) return;
+    await applyFoodWrite(entry, await readMirrored());
+  } catch {
+    /* retried by syncFoodOut */
+  }
+}
+
+/** After the app deletes an entry, remove its samples from Health. Best-effort. */
+export async function removeFoodFromHealth(entryId: string): Promise<void> {
+  try {
+    if (!(await foodSyncOn())) return;
+    await hk.deleteFood(entryId);
+    await noteMirrored(entryId, "deleted");
+  } catch {
+    /* retried by syncFoodOut */
+  }
 }
 
 /** Health workouts on a date that this app didn't write. */

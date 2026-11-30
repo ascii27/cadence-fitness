@@ -9,6 +9,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 
 import { ApiError, api, isNetworkError } from "../api";
 import { API_URL } from "../config";
+import { mirrorFoodToHealth, removeFoodFromHealth } from "../healthkit/sync";
 import * as queue from "../offlineQueue";
 import { sumNutrients } from "./nutrition";
 import type {
@@ -73,8 +74,10 @@ export function useCustomFoods() {
 
 // ---- Optimistic day updates (offline) ----
 function recompute(day: FoodDay, entries: FoodEntry[]): FoodDay {
-  const totals = sumNutrients(entries);
-  const meals = Object.fromEntries(MEALS.map((m) => [m, sumNutrients(entries.filter((e) => e.meal === m))])) as FoodDay["meals"];
+  // Dismissed entries stay listed but never count (same as the server).
+  const counted = entries.filter((e) => !e.dismissed_at);
+  const totals = sumNutrients(counted);
+  const meals = Object.fromEntries(MEALS.map((m) => [m, sumNutrients(counted.filter((e) => e.meal === m))])) as FoodDay["meals"];
   const remaining = day.target_calories == null ? null : Math.round(day.target_calories - totals.calories);
   return { ...day, entries, totals, meals, remaining_calories: remaining };
 }
@@ -120,8 +123,9 @@ export async function logEntries(qc: QueryClient, entries: FoodEntryInput[]): Pr
   for (const e of entries) {
     if (!offline) {
       try {
-        await api.post<FoodEntry>("/api/food/entries", e);
+        const entry = await api.post<FoodEntry>("/api/food/entries", e);
         saved += 1;
+        void mirrorFoodToHealth(entry);
         continue;
       } catch (err) {
         if (!isNetworkError(err)) throw err;
@@ -149,13 +153,20 @@ export function useUpdateFoodEntry() {
   return useMutation<{ queued: boolean }, Error, { entry: FoodEntry; patch: FoodEntryPatch }>({
     mutationFn: async ({ entry, patch }) => {
       try {
-        await api.patch(`/api/food/entries/${entry.id}`, patch);
+        const saved = await api.patch<FoodEntry>(`/api/food/entries/${entry.id}`, patch);
+        void mirrorFoodToHealth(saved);
         return { queued: false };
       } catch (e) {
         if (!isNetworkError(e)) throw e;
         await queue.enqueue({ kind: "food_patch", entry_id: entry.id, payload: patch });
         const moved = patch.local_date && patch.local_date !== entry.local_date;
-        const updated = { ...entry, ...patch, pending: true } as FoodEntry;
+        const { dismissed, ...fields } = patch;
+        const updated = {
+          ...entry,
+          ...fields,
+          ...(dismissed === undefined ? {} : { dismissed_at: dismissed ? new Date().toISOString() : null }),
+          pending: true,
+        } as FoodEntry;
         if (moved) {
           editDay(qc, entry.local_date, (list) => list.filter((x) => x.id !== entry.id));
           editDay(qc, patch.local_date!, (list) => [...list, updated]);
@@ -180,6 +191,7 @@ export function useDeleteFoodEntry() {
     mutationFn: async (entry) => {
       try {
         await api.delete(`/api/food/entries/${entry.id}`);
+        void removeFoodFromHealth(entry.id);
         return { queued: false };
       } catch (e) {
         if (!isNetworkError(e)) throw e;
@@ -194,14 +206,22 @@ export function useDeleteFoodEntry() {
   });
 }
 
-/** Replay one queued food write. Gone-or-invalid (404/409/422) can never succeed: drop it. */
+/**
+ * Replay one queued food write, then mirror it to Apple Health (offline entries
+ * reach Health once they sync). Gone-or-invalid (404/409/422) can never
+ * succeed: drop it.
+ */
 export async function sendQueuedFood(
   item: Extract<queue.QueuedItem, { kind: "food_create" | "food_patch" | "food_delete" }>,
 ): Promise<void> {
   try {
-    if (item.kind === "food_create") await api.post("/api/food/entries", item.payload);
-    else if (item.kind === "food_patch") await api.patch(`/api/food/entries/${item.entry_id}`, item.payload);
-    else await api.delete(`/api/food/entries/${item.entry_id}`);
+    if (item.kind === "food_create") await mirrorFoodToHealth(await api.post<FoodEntry>("/api/food/entries", item.payload));
+    else if (item.kind === "food_patch") {
+      await mirrorFoodToHealth(await api.patch<FoodEntry>(`/api/food/entries/${item.entry_id}`, item.payload));
+    } else {
+      await api.delete(`/api/food/entries/${item.entry_id}`);
+      await removeFoodFromHealth(item.entry_id);
+    }
   } catch (e) {
     if (e instanceof ApiError && [404, 409, 422].includes(e.status)) return;
     throw e;
