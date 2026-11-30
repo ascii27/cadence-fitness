@@ -5,6 +5,7 @@ import { Stepper } from "@/components/bits";
 import { Button, Card, Choice, ErrorText, Eyebrow, H1, Screen } from "@/components/ui";
 import { deviceTimezone, useAuth } from "@/lib/auth";
 import { COLORS, titleCase } from "@/lib/format";
+import { enableBackgroundSync } from "@/lib/healthkit/background";
 import { connect } from "@/lib/healthkit/sync";
 import { available as healthAvailable } from "@/lib/healthkit/native";
 import { EQUIPMENT_OPTIONS, emptyDraft, GOAL_OPTIONS, MAX_GOALS, PROTECT_OPTIONS, STEPS, stepError, toggleGoal } from "@/lib/onboarding";
@@ -25,7 +26,7 @@ export default function OnboardingScreen() {
     setBusy(true);
     setError(null);
     try {
-      if (connectHealth) await connect().catch(() => false);
+      if (connectHealth && (await connect().catch(() => false))) void enableBackgroundSync();
       const u = await submitOnboarding(draft);
       setUser(u); // onboarded → the root gate moves to the tabs
     } catch (e) {

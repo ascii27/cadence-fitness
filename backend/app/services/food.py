@@ -9,8 +9,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from ..models import NUTRIENTS, CustomFood, Food, FoodEntry, NutritionGoal, SessionLog, User
-from ..schemas_food import MEALS, DayOut, FoodEntryOut, FoodItemOut, NutritionGoalOut, Totals
+from ..models import NUTRIENTS, CustomFood, Food, FoodEntry, NutritionGoal, SessionLog, User, utcnow
+from ..schemas_food import MEALS, DayOut, FoodEntryOut, FoodImportIn, FoodItemOut, NutritionGoalOut, Totals
+from . import outbox
 from .users import today_for
 
 
@@ -31,6 +32,26 @@ def local_date_for(user: User, logged_at: datetime | None) -> str:
     aware = logged_at if logged_at.tzinfo else logged_at.replace(tzinfo=timezone.utc)
     zone = _zone(user)
     return (aware.astimezone(zone) if zone else aware.astimezone()).date().isoformat()
+
+
+def local_datetime(user: User, at: datetime) -> datetime:
+    """`at` (UTC if naive) as wall-clock time in the user's timezone."""
+    aware = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    zone = _zone(user)
+    return aware.astimezone(zone) if zone else aware.astimezone()
+
+
+def meal_for_time(local: datetime) -> str:
+    """Breakfast before 10:30, lunch before 15:00, dinner before 21:00, else a snack.
+    Same slots as the app's `mealForTime`."""
+    m = local.hour * 60 + local.minute
+    if m < 10 * 60 + 30:
+        return "breakfast"
+    if m < 15 * 60:
+        return "lunch"
+    if m < 21 * 60:
+        return "dinner"
+    return "snack"
 
 
 def to_naive_utc(dt: datetime) -> datetime:
@@ -91,11 +112,14 @@ def workout_kcal(db: Session, user_id: str, day: str) -> int:
 
 
 def day_view(db: Session, user: User, day: str) -> DayOut:
+    """Dismissed entries (imported duplicates) are listed, so they can be
+    restored, but never counted."""
     entries = entries_for_day(db, user.user_id, day)
+    counted = [e for e in entries if e.dismissed_at is None]
     goal = goal_for(db, user.user_id, day)
     burned = workout_kcal(db, user.user_id, day)
     adjust = burned if user.workout_calories_adjust_target else 0
-    day_totals = totals(entries)
+    day_totals = totals(counted)
     target = remaining = None
     if goal is not None and goal.calories is not None:
         target = goal.calories + adjust
@@ -103,7 +127,7 @@ def day_view(db: Session, user: User, day: str) -> DayOut:
     return DayOut(
         date=day,
         entries=[FoodEntryOut.model_validate(e) for e in entries],
-        meals={m: totals([e for e in entries if e.meal == m]) for m in MEALS},
+        meals={m: totals([e for e in counted if e.meal == m]) for m in MEALS},
         totals=day_totals,
         goal=NutritionGoalOut.model_validate(goal) if goal else None,
         workout_kcal=burned,
@@ -111,6 +135,74 @@ def day_view(db: Session, user: User, day: str) -> DayOut:
         target_calories=target,
         remaining_calories=remaining,
     )
+
+
+# ---- Apple Health import (ASC-86) ----
+HEALTHKIT = "healthkit"
+
+
+def import_health(db: Session, user: User, body: FoodImportIn) -> tuple[int, int, list[str]]:
+    """Create entries for foods other apps wrote to Apple Health.
+
+    Keyed on (user, external_id) among `healthkit` entries. An existing entry is
+    never changed, whatever state it is in: a dismissed one stays dismissed, a
+    deleted one stays deleted, an edited one keeps the user's numbers. A deleted
+    HealthKit sample removes its entry unless the user edited it.
+    Returns (created, removed, changed dates).
+    """
+    ids = {e.external_id for e in body.entries} | set(body.deleted)
+    existing: dict[str, FoodEntry] = {}
+    if ids:
+        for chunk in _chunks(sorted(ids), 500):
+            for e in db.execute(
+                select(FoodEntry).where(
+                    FoodEntry.user_id == user.user_id,
+                    FoodEntry.source == HEALTHKIT,
+                    FoodEntry.external_id.in_(chunk),
+                )
+            ).scalars():
+                existing[e.external_id] = e
+    dates: set[str] = set()
+    created = removed = 0
+    now = utcnow()
+    for item in body.entries:
+        if item.external_id in existing:
+            continue
+        local = local_datetime(user, item.logged_at)
+        e = FoodEntry(
+            user_id=user.user_id,
+            local_date=local.date().isoformat(),
+            logged_at=to_naive_utc(item.logged_at),
+            meal=meal_for_time(local),
+            name=item.name.strip(),
+            unit_type="count",
+            source=HEALTHKIT,
+            external_id=item.external_id,
+            notes=f"From {item.source_name} via Apple Health" if item.source_name else "From Apple Health",
+            **{k: getattr(item, k) for k in NUTRIENTS},
+        )
+        db.add(e)
+        db.flush()
+        outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(e))
+        existing[item.external_id] = e
+        dates.add(e.local_date)
+        created += 1
+    for uuid in body.deleted:
+        e = existing.get(uuid)
+        if e is None or e.deleted_at is not None or e.edited_at is not None:
+            continue
+        e.deleted_at = now
+        e.updated_at = now
+        outbox.enqueue(db, user, "food_deleted", outbox.food_deleted_payload(e))
+        dates.add(e.local_date)
+        removed += 1
+    db.commit()
+    return created, removed, sorted(dates)
+
+
+def _chunks(items: list[str], n: int):
+    for i in range(0, len(items), n):
+        yield items[i : i + n]
 
 
 # ---- Food items (search results, recents) ----
@@ -153,7 +245,12 @@ def _history(db: Session, user_id: str, days: int) -> list[FoodEntry]:
     return list(
         db.execute(
             select(FoodEntry)
-            .where(FoodEntry.user_id == user_id, FoodEntry.deleted_at.is_(None), FoodEntry.logged_at >= since)
+            .where(
+                FoodEntry.user_id == user_id,
+                FoodEntry.deleted_at.is_(None),
+                FoodEntry.dismissed_at.is_(None),
+                FoodEntry.logged_at >= since,
+            )
             .order_by(FoodEntry.logged_at.desc())
         ).scalars()
     )

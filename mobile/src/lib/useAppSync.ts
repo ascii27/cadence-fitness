@@ -1,14 +1,18 @@
 /**
  * Connectivity + background work while signed in:
  * - drains the offline queue on reconnect, on foreground and every 30s;
- * - syncs vitals + daily activity from Apple Health on launch/foreground
- *   (debounced in sync.ts; failures are stored and shown, see useHealthSyncError).
+ * - syncs vitals, daily activity and (when on) food from Apple Health on
+ *   launch/foreground (debounced in sync.ts; failures are stored and shown,
+ *   see useHealthSyncError);
+ * - keeps HealthKit background delivery registered (background.ts) and
+ *   refreshes cached data after a background-triggered sync.
  */
 import NetInfo from "@react-native-community/netinfo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
+import { enableBackgroundSync, onBackgroundSync } from "./healthkit/background";
 import { syncHealth } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import { invalidateDays, sendQueued } from "./queries";
@@ -49,6 +53,10 @@ export function useAppSync(enabled: boolean) {
           qc.invalidateQueries({ queryKey: ["vitals-recent"] });
         }
         if (res.metricsUpdated.length) qc.invalidateQueries({ queryKey: ["health-metrics"] });
+        if (res.foodUpdated.length) {
+          qc.invalidateQueries({ queryKey: ["food-day"] });
+          qc.invalidateQueries({ queryKey: ["food-recent"] });
+        }
         if (res.activityUpdated.length) {
           // Activity can credit days, so streaks and adherence move too.
           invalidateDays(qc);
@@ -59,6 +67,22 @@ export function useAppSync(enabled: boolean) {
       }
     };
 
+    const unsubBg = onBackgroundSync((res) => {
+      if (res.updated.length) {
+        qc.invalidateQueries({ queryKey: ["vitals"] });
+        qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+      }
+      if (res.metricsUpdated.length) qc.invalidateQueries({ queryKey: ["health-metrics"] });
+      if (res.activityUpdated.length) {
+        invalidateDays(qc);
+        qc.invalidateQueries({ queryKey: ["activity"] });
+      }
+      if (res.foodUpdated.length) {
+        qc.invalidateQueries({ queryKey: ["food-day"] });
+        qc.invalidateQueries({ queryKey: ["food-recent"] });
+      }
+    });
+
     const unsubNet = NetInfo.addEventListener((state) => {
       const up = state.isConnected !== false && state.isInternetReachable !== false;
       setOnline(up);
@@ -68,14 +92,19 @@ export function useAppSync(enabled: boolean) {
       if (s === "active") {
         void drain();
         void health();
+        void enableBackgroundSync();
       }
     });
     void drain();
-    void health();
+    // A background launch (HealthKit wake) syncs from background.ts without
+    // prompting; the foreground sync waits until the app is actually opened.
+    if (AppState.currentState !== "background") void health();
+    void enableBackgroundSync();
     const interval = setInterval(() => void drain(), 30_000);
 
     return () => {
       cancelled = true;
+      unsubBg();
       unsubNet();
       sub.remove();
       clearInterval(interval);

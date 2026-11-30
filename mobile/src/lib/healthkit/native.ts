@@ -5,6 +5,8 @@
  */
 import { Platform } from "react-native";
 import {
+  clearBackgroundTypes,
+  configureBackgroundTypes,
   deleteObjects,
   getBiologicalSex,
   getDateOfBirth,
@@ -12,11 +14,15 @@ import {
   isHealthDataAvailable,
   queryCategorySamples,
   queryCorrelationSamples,
+  queryCorrelationSamplesWithAnchor,
   queryQuantitySamples,
+  queryQuantitySamplesWithAnchor,
   queryStatisticsCollectionForQuantity,
   queryWorkoutSamples,
   requestAuthorization,
+  saveCorrelationSample,
   saveWorkoutSample,
+  subscribeToChanges,
 } from "@kingstinct/react-native-healthkit";
 
 import type { HealthMetrics } from "../types";
@@ -32,6 +38,16 @@ import type {
 } from "./mapping";
 import { metricsForIos, type QuantityMetric } from "./catalog";
 import { toHealthMetrics } from "./mapping";
+import {
+  CADENCE_ENTRY_KEY,
+  NUTRITION_TYPE_IDS,
+  NUTRITION_TYPES,
+  syncIdentifier,
+  type FoodSampleSpec,
+  type PlainFoodCorrelation,
+  type PlainNutritionSample,
+} from "./nutrition";
+import type { NutrientKey } from "../food/types";
 
 type WorkoutProxy = Awaited<ReturnType<typeof queryWorkoutSamples>>[number];
 
@@ -63,15 +79,24 @@ export function iosMajor(): number {
   return typeof v === "string" ? parseInt(v, 10) || 0 : Number(v) || 0;
 }
 
-/** Everything Cadence reads on a given iOS version: the base set + the metric catalog. */
-export function readTypes(ios: number = iosMajor()): string[] {
-  return [...new Set<string>([...BASE_READ, ...metricsForIos(ios).map((m) => m.id)])];
+/**
+ * Everything Cadence reads on a given iOS version: the base set + the metric
+ * catalog, plus nutrition (ASC-86) once the user turned food sync on.
+ */
+export function readTypes(ios: number = iosMajor(), nutrition = false): string[] {
+  return [
+    ...new Set<string>([...BASE_READ, ...metricsForIos(ios).map((m) => m.id), ...(nutrition ? NUTRITION_TYPE_IDS : [])]),
+  ];
 }
 
 /** All types on the newest iOS (for tests/docs). */
-export const READ: readonly string[] = readTypes(99);
+export const READ: readonly string[] = readTypes(99, true);
 
 export const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
+
+export function shareTypes(nutrition = false): string[] {
+  return [...SHARE, ...(nutrition ? NUTRITION_TYPE_IDS : [])];
+}
 
 /**
  * Bump when READ/SHARE gain types: the app re-asks once on next sync so
@@ -90,10 +115,13 @@ export function available(): boolean {
 }
 
 /** Shows Apple's permission sheet (only the first time per type). */
-export async function requestPermissions(): Promise<boolean> {
+export async function requestPermissions(nutrition = false): Promise<boolean> {
   if (!available()) return false;
   // The library types these as identifier unions; catalog ids are checked at compile time.
-  return requestAuthorization({ toRead: readTypes() as never, toShare: SHARE });
+  return requestAuthorization({
+    toRead: readTypes(iosMajor(), nutrition) as never,
+    toShare: shareTypes(nutrition) as never,
+  });
 }
 
 const range = (start: Date, end: Date) => ({ date: { startDate: start, endDate: end } });
@@ -268,4 +296,168 @@ export async function characteristics(): Promise<{ heightCm: number | null; birt
     birthDate: (await safe(() => getDateOfBirth())) as Date | null,
     sex: (await safe(() => getBiologicalSex())) as number | null,
   };
+}
+
+// ---- Nutrition (ASC-86) ----
+type Meta = Record<string, unknown> | undefined;
+const metaString = (m: Meta, key: string): string | null => {
+  const v = m?.[key];
+  return typeof v === "string" && v ? v : null;
+};
+
+interface RawSample {
+  uuid: string;
+  quantity: number;
+  startDate: Date;
+  endDate: Date;
+  quantityType?: string;
+  sourceRevision?: { source?: { bundleIdentifier?: string; name?: string } };
+  metadata?: unknown;
+}
+
+const KEY_FOR_TYPE = Object.fromEntries(
+  (Object.entries(NUTRITION_TYPES) as [NutrientKey, { id: string }][]).map(([k, t]) => [t.id, k]),
+) as Record<string, NutrientKey>;
+
+function plainNutrition(r: RawSample, key: NutrientKey): PlainNutritionSample {
+  const meta = r.metadata as Meta;
+  return {
+    uuid: r.uuid,
+    key,
+    value: r.quantity,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    sourceBundleId: r.sourceRevision?.source?.bundleIdentifier ?? "",
+    sourceName: r.sourceRevision?.source?.name ?? "",
+    foodName: metaString(meta, "HKMetadataKeyFoodType"),
+    cadenceId: metaString(meta, CADENCE_ENTRY_KEY),
+  };
+}
+
+export interface AnchoredResult<T> {
+  items: T[];
+  deleted: string[];
+  anchor: string;
+}
+
+/**
+ * New and deleted samples of one nutrient since `anchor`. Without an anchor
+ * (first sync) only samples from `since` on are read.
+ */
+export async function nutritionSamples(key: NutrientKey, anchor: string | undefined, since: Date): Promise<AnchoredResult<PlainNutritionSample>> {
+  const t = NUTRITION_TYPES[key];
+  const res = await queryQuantitySamplesWithAnchor(t.id as never, {
+    anchor,
+    limit: 0,
+    unit: t.unit as never,
+    ...(anchor ? {} : { filter: { date: { startDate: since } } }),
+  });
+  return {
+    items: res.samples.map((r) => plainNutrition(r as unknown as RawSample, key)),
+    deleted: res.deletedSamples.map((d) => d.uuid),
+    anchor: res.newAnchor,
+  };
+}
+
+/** New and deleted food correlations (one per food, from apps that write them). */
+export async function foodCorrelations(anchor: string | undefined, since: Date): Promise<AnchoredResult<PlainFoodCorrelation>> {
+  const res = await queryCorrelationSamplesWithAnchor("HKCorrelationTypeIdentifierFood", {
+    anchor,
+    limit: 0,
+    ...(anchor ? {} : { filter: { date: { startDate: since } } }),
+  });
+  const items = res.correlations.map((c): PlainFoodCorrelation => {
+    const meta = c.metadata as Meta;
+    const samples: PlainNutritionSample[] = [];
+    for (const o of c.objects) {
+      if (!("quantityType" in o)) continue;
+      const key = KEY_FOR_TYPE[o.quantityType];
+      if (!key) continue;
+      // Correlation members come back in HealthKit's unit; convert the ones we use.
+      samples.push(plainNutrition({ ...(o as unknown as RawSample), quantity: inUnit(o.quantity, o.unit, NUTRITION_TYPES[key].unit) }, key));
+    }
+    return {
+      uuid: c.uuid,
+      startDate: c.startDate,
+      endDate: c.endDate,
+      sourceBundleId: c.sourceRevision?.source?.bundleIdentifier ?? "",
+      sourceName: c.sourceRevision?.source?.name ?? "",
+      foodName: metaString(meta, "HKMetadataKeyFoodType"),
+      cadenceId: metaString(meta, CADENCE_ENTRY_KEY),
+      samples,
+    };
+  });
+  return { items, deleted: res.deletedSamples.map((d) => d.uuid), anchor: res.newAnchor };
+}
+
+const UNIT_FACTORS: Record<string, number> = { kcal: 1, Cal: 1, kJ: 1 / 4.184, cal: 0.001, g: 1, mg: 0.001, mcg: 0.000001, kg: 1000 };
+
+/** Convert between the energy units or the mass units HealthKit may report. */
+export function inUnit(value: number, from: string, to: string): number {
+  if (from === to) return value;
+  const f = UNIT_FACTORS[from];
+  const t = UNIT_FACTORS[to];
+  if (f == null || t == null) return value;
+  return (value * f) / t;
+}
+
+/**
+ * Write one Cadence entry as a food correlation. Every sample is tagged with
+ * the entry id and a sync identifier + version, so a later write for the same
+ * entry replaces rather than adds (and our own samples are skipped on read).
+ */
+export async function saveFood(entryId: string, name: string, at: Date, version: number, samples: FoodSampleSpec[]): Promise<void> {
+  const tag = (part: string) => ({
+    [CADENCE_ENTRY_KEY]: entryId,
+    HKMetadataKeyFoodType: name,
+    HKMetadataKeySyncIdentifier: syncIdentifier(entryId, part),
+    HKMetadataKeySyncVersion: version,
+  });
+  await saveCorrelationSample(
+    "HKCorrelationTypeIdentifierFood",
+    samples.map((s) => ({
+      quantityType: s.id as never,
+      unit: s.unit,
+      quantity: s.value,
+      startDate: at,
+      endDate: at,
+      metadata: tag(s.key),
+    })),
+    at,
+    at,
+    tag("food"),
+  );
+}
+
+/** Remove everything Cadence wrote for an entry (the correlation and its samples). */
+export async function deleteFood(entryId: string): Promise<void> {
+  // operatorType 4 = ComparisonPredicateOperator.equalTo
+  const filter = { metadata: { withMetadataKey: CADENCE_ENTRY_KEY, operatorType: 4, value: entryId } } as never;
+  const types = ["HKCorrelationTypeIdentifierFood", ...NUTRITION_TYPE_IDS];
+  const results = await Promise.allSettled(types.map((t) => deleteObjects(t as never, filter)));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
+}
+
+// ---- Background delivery ----
+// UpdateFrequency.immediate; iOS still caps some types (steps: hourly).
+const IMMEDIATE = 1;
+
+/**
+ * Ask HealthKit to wake the app when any of these types change, even after
+ * it was terminated. Persisted natively, so observers are registered at the
+ * next launch before JS starts; events wait until JS subscribes.
+ */
+export async function configureBackground(types: string[]): Promise<boolean> {
+  return configureBackgroundTypes(types, IMMEDIATE as never);
+}
+
+export async function clearBackground(): Promise<boolean> {
+  return clearBackgroundTypes();
+}
+
+/** Called when a type changes (routed through the background observer once configured). */
+export function onHealthChange(type: string, fn: () => void): { remove: () => void } {
+  const sub = subscribeToChanges(type as never, () => fn());
+  return { remove: () => void sub.remove() };
 }

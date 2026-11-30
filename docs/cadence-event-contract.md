@@ -333,7 +333,10 @@ edited, dismissed, or copied in from a saved meal (one event per item). Each eve
 | `meal` | `breakfast \| lunch \| dinner \| snack` |
 | nutrients | grams, except `sodium_mg`; `calories` is kcal. Any nutrient may be `null` (unknown, not zero) |
 | `source`, `confidence` | how it was entered: `manual \| quick_add \| database \| photo_estimate \| label_scan \| eva_voice \| eva_photo \| healthkit`. Estimates carry a 0–1 `confidence` |
-| `dismissed` | `true` → the user marked it as not eaten: leave it out of totals but keep the row |
+| `dismissed` | `true` → the user marked it as not eaten (or as a duplicate of an Apple Health import): leave it out of totals but keep the row |
+
+`source = healthkit` entries (ASC-86) were logged in another app (e.g. MyFitnessPal) and imported
+from Apple Health; they count toward totals like any other entry unless dismissed.
 
 ### 4.8 `food_deleted` — a food log entry was removed (ASC-63)
 
@@ -359,6 +362,7 @@ directly at `https://cadence-fitness.exe.xyz`, authenticating with `Authorizatio
 | `PUT /api/vitals/{date}` | Save that day's vitals (only the sent fields change). Fires `health_logged`. |
 | `POST /api/sessions/log`, `PATCH /api/sessions/{log_id}` | Log or correct a workout. Fires `workout_logged`. |
 | `/api/food/entries` (POST, PATCH, DELETE) | Log, edit or remove food. Fires `food_logged` / `food_deleted`. |
+| `POST /api/food/entries/{id}/dismiss` · `/undismiss` | Stop / resume counting an entry (e.g. an imported duplicate). Fires `food_logged`. |
 | `GET /api/state` | **Catch-up / reconciliation.** Returns `routine_version`, `last_log_date`, and a 30-day adherence summary. Use this if events were missed or to confirm current state before acting. |
 
 Every call takes an optional **`?user_id=<id>`** (from the event's `data.user_id`). Without it the

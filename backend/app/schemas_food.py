@@ -85,10 +85,38 @@ class FoodEntryOut(Nutrients):
     food_ref: Optional[str] = None
     external_id: Optional[str] = None
     dismissed_at: Optional[datetime] = None
+    edited_at: Optional[datetime] = None
     notes: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     deleted_at: Optional[datetime] = None
+
+
+# ---- Apple Health import (ASC-86) ----
+class HealthFoodIn(Nutrients):
+    """One food another app wrote to Apple Health, grouped on the device."""
+
+    # The HealthKit UUID of the food correlation, or of the group's first sample.
+    external_id: str = Field(min_length=1, max_length=200)
+    logged_at: datetime
+    name: str = Field(min_length=1, max_length=200)
+    calories: float = Field(ge=0, le=20000)
+    # The app that wrote it (e.g. "MyFitnessPal"); shown on the entry.
+    source_name: Optional[str] = Field(default=None, max_length=100)
+
+
+class FoodImportIn(BaseModel):
+    entries: list[HealthFoodIn] = Field(default_factory=list, max_length=2000)
+    # HealthKit UUIDs deleted since the last sync: their imported entries go too,
+    # unless the user edited them.
+    deleted: list[str] = Field(default_factory=list, max_length=5000)
+
+
+class FoodImportOut(BaseModel):
+    created: int
+    removed: int
+    # Dates whose entries changed, so the app can refresh them.
+    dates: list[str]
 
 
 class EntriesFeedOut(BaseModel):

@@ -46,6 +46,7 @@ _ADDED_COLUMNS = {
     "session_delays": {"user_id": _USER_FK},
     "health_entries": {"user_id": _USER_FK, "field_sources": "JSON"},
     "outbox_events": {"user_id": _USER_FK},
+    "food_entries": {"edited_at": "DATETIME"},
     "goals": {"user_id": _USER_FK},
     "users": {
         "step_goal": "INTEGER DEFAULT 10000",
@@ -68,6 +69,7 @@ _ADDED_INDEXES = [
     "CREATE INDEX IF NOT EXISTS ix_outbox_events_user_id ON outbox_events (user_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_goals_user_id ON goals (user_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_health_entries_user_date ON health_entries (user_id, entry_date)",
+    "CREATE INDEX IF NOT EXISTS ix_food_entries_user_external ON food_entries (user_id, external_id)",
 ]
 
 
