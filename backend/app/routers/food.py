@@ -43,7 +43,7 @@ from ..schemas_food import (
     SavedMealOut,
 )
 from ..services import food
-from ..services.food_estimate import EstimateError, estimate as run_estimate
+from ..services.food_estimate import EstimateError, estimate as run_estimate, sniff_image_type
 
 router = APIRouter(prefix="/api/food", tags=["food"])
 
@@ -365,12 +365,12 @@ async def upload_meal_photo(
 ) -> SavedMealOut:
     """Keep a photo for a saved meal (the user chose to). Replaces any earlier one."""
     meal = _own_meal(db, user, meal_id)
-    ext = PHOTO_TYPES.get((photo.content_type or "").lower())
-    if ext is None:
-        raise HTTPException(status_code=415, detail="Unsupported image type (use JPEG, PNG or WebP)")
     data = await photo.read(MAX_PHOTO_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty image")
+    ext = PHOTO_TYPES.get(sniff_image_type(data) or (photo.content_type or "").lower())
+    if ext is None:
+        raise HTTPException(status_code=415, detail="Unsupported image type (use JPEG, PNG or WebP)")
     if len(data) > MAX_PHOTO_BYTES:
         raise HTTPException(status_code=413, detail="Image too large (max 8 MB)")
     folder = _photo_root(settings) / user.user_id

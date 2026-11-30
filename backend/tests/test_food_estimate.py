@@ -105,7 +105,7 @@ def test_daily_limit(user_client, fake_model):
 
 def test_bad_inputs(user_client, fake_model):
     assert post(user_client, mode="dinner").status_code == 422
-    assert post(user_client, ctype="application/pdf").status_code == 415
+    assert post(user_client, data=b"%PDF-1.7 not an image", ctype="application/pdf").status_code == 415
     assert post(user_client, data=b"").status_code == 400
     big = b"\xff\xd8" + b"0" * (food_estimate.MAX_IMAGE_BYTES + 10)
     assert post(user_client, data=big).status_code == 413
@@ -133,3 +133,12 @@ def test_eva_can_estimate_for_owner(client, eva_headers, fake_model):
 
 def test_requires_auth(client, fake_model):
     assert post(client).status_code == 401
+
+
+def test_type_comes_from_the_bytes_not_the_header(user_client, fake_model):
+    """iOS uploads can carry a generic or missing part type; the bytes decide."""
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+    assert post(user_client, data=JPEG, ctype="application/octet-stream").status_code == 200
+    assert post(user_client, data=png, ctype="image/jpeg").status_code == 200
+    sent = [c["messages"][0]["content"][0]["source"]["media_type"] for c in fake_model.calls]
+    assert sent == ["image/jpeg", "image/png"]

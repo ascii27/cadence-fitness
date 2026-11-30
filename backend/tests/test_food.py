@@ -289,7 +289,8 @@ def test_saved_meal_log_copies_entries(user_client):
 def test_saved_meal_photo_lifecycle(user_client):
     m = user_client.post("/api/food/meals", json={"name": "Bento", "items": [{"name": "Bento", "calories": 700}]}).json()
     jpeg = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
-    r = user_client.post(f"/api/food/meals/{m['id']}/photo", files={"photo": ("m.jpg", jpeg, "image/jpeg")})
+    # The part type is generic (as some iOS uploads send it); the server reads the bytes.
+    r = user_client.post(f"/api/food/meals/{m['id']}/photo", files={"photo": ("m.jpg", jpeg, "application/octet-stream")})
     assert r.status_code == 200 and r.json()["has_photo"]
     path = _photo_root() / user_client.user["user_id"] / f"{m['id']}.jpg"
     assert path.read_bytes() == jpeg

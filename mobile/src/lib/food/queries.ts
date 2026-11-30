@@ -4,6 +4,7 @@
  * client id, so a replayed create never duplicates. Offline writes also update
  * the cached day right away, marked `pending`.
  */
+import { File } from "expo-file-system";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, api, isNetworkError } from "../api";
@@ -238,9 +239,11 @@ export function createSavedMeal(body: { id: string; name: string; items: SavedMe
   return api.post<SavedMeal>("/api/food/meals", body);
 }
 
-function photoPart(uri: string) {
-  // React Native's FormData takes a file as { uri, name, type }.
-  return { uri, name: "photo.jpg", type: "image/jpeg" } as unknown as Blob;
+function photoPart(uri: string): Blob {
+  // SDK 58's global fetch is expo/fetch, which rejects React Native's
+  // { uri, name, type } file parts ("Unsupported FormDataPart implementation")
+  // before anything is sent. An expo-file-system File is Blob-like and works.
+  return new File(uri);
 }
 
 export function uploadMealPhoto(mealId: string, uri: string) {

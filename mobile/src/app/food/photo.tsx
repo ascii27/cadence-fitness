@@ -6,7 +6,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View 
 
 import { EstimateBadge, FoodSearchResults, kcal, MealChips, parseNum, TextField } from "@/components/food";
 import { Button, Card, ErrorText, Eyebrow } from "@/components/ui";
-import { ApiError } from "@/lib/api";
+import { ApiError, NetworkError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { setDraft } from "@/lib/food/draft";
 import { newId } from "@/lib/food/ids";
@@ -39,7 +39,11 @@ type Phase =
 function errorMessage(e: unknown): string {
   if (e instanceof PermissionDenied) return e.message;
   if (e instanceof ApiError) return e.message;
-  return "Couldn't get an estimate. Check your connection and try again.";
+  // Keep the underlying reason visible: "check your connection" alone hid a
+  // client-side upload bug once.
+  const why = e instanceof Error && e.message ? ` (${e.message})` : "";
+  if (e instanceof NetworkError) return `Couldn't reach the server. Check your connection and try again.${why}`;
+  return `Couldn't get an estimate.${why}`;
 }
 
 function LineEditor({ line, units, onQty, onRemove }: { line: ReviewLine; units: FoodUnits; onQty: (q: number) => void; onRemove: () => void }) {

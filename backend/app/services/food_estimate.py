@@ -30,6 +30,20 @@ SODIUM_MG_PER_G_SALT = 393.4
 _FALLBACK_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5")
 
 
+def sniff_image_type(data: bytes) -> str | None:
+    """The image type from the file's own magic bytes. Phones don't always send a
+    usable Content-Type for a file part, and the model needs the true type."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return None
+
+
 class EstimateError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(detail)
@@ -225,6 +239,7 @@ async def estimate(
 ) -> MealEstimateOut | LabelEstimateOut:
     if not settings.anthropic_api_key:
         raise EstimateError(503, "Photo estimates aren't set up on this server yet.")
+    media_type = sniff_image_type(image) or media_type
     if media_type not in SUPPORTED_MEDIA:
         raise EstimateError(415, "Unsupported image type (use JPEG, PNG or WebP).")
     if not image:
