@@ -308,6 +308,7 @@ class FoodEntry(_Nutrients, Base):
     __table_args__ = (
         Index("ix_food_entries_user_date", "user_id", "local_date"),
         Index("ix_food_entries_user_updated", "user_id", "updated_at"),
+        Index("ix_food_entries_user_external", "user_id", "external_id"),
     )
 
     # Client-generated ids are accepted so an offline create replays idempotently.
@@ -325,6 +326,10 @@ class FoodEntry(_Nutrients, Base):
     food_ref: Mapped[str | None] = mapped_column(String, nullable=True)  # "catalog:<id>" | "custom:<id>"
     external_id: Mapped[str | None] = mapped_column(String, nullable=True)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when the user changes anything but the dismissed flag. Apple Health
+    # imports (ASC-86) never touch an entry once it exists, and a sample deleted
+    # in Health only removes an imported entry nobody edited.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

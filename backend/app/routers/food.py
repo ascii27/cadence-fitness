@@ -31,6 +31,8 @@ from ..schemas_food import (
     FoodEntryIn,
     FoodEntryOut,
     FoodEntryPatch,
+    FoodImportIn,
+    FoodImportOut,
     FoodItemOut,
     GoalsOut,
     LabelEstimateOut,
@@ -138,12 +140,52 @@ async def patch_entry(
         setattr(e, key, value)
     if dismissed is not None:
         e.dismissed_at = utcnow() if dismissed else None
+    if data:
+        e.edited_at = utcnow()
     e.updated_at = utcnow()
     db.flush()
     outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(e))
     db.commit()
     db.refresh(e)
     return FoodEntryOut.model_validate(e)
+
+
+@router.post("/entries/import", response_model=FoodImportOut)
+async def import_entries(
+    body: FoodImportIn, user: User = Depends(acting_user), db: Session = Depends(get_db)
+) -> FoodImportOut:
+    """Foods other apps wrote to Apple Health (ASC-86). Idempotent on `external_id`
+    (the HealthKit UUID): a replay creates nothing, and an entry that already
+    exists (dismissed, deleted or edited) is never changed. Day and meal slot come
+    from `logged_at` in the user's timezone. `deleted` removes unedited imports."""
+    created, removed, dates = food.import_health(db, user, body)
+    return FoodImportOut(created=created, removed=removed, dates=dates)
+
+
+def _set_dismissed(db: Session, user: User, entry_id: str, dismissed: bool) -> FoodEntryOut:
+    e = _own_entry(db, user, entry_id)
+    if e.deleted_at is not None:
+        raise _not_found("Entry not found")
+    if (e.dismissed_at is not None) != dismissed:
+        e.dismissed_at = utcnow() if dismissed else None
+        e.updated_at = utcnow()
+        db.flush()
+        outbox.enqueue(db, user, "food_logged", outbox.food_logged_payload(e))
+        db.commit()
+        db.refresh(e)
+    return FoodEntryOut.model_validate(e)
+
+
+@router.post("/entries/{entry_id}/dismiss", response_model=FoodEntryOut)
+async def dismiss_entry(entry_id: str, user: User = Depends(acting_user), db: Session = Depends(get_db)) -> FoodEntryOut:
+    """Stop counting an entry (e.g. an imported duplicate of one typed by hand).
+    It stays listed and stays dismissed on later Health syncs."""
+    return _set_dismissed(db, user, entry_id, True)
+
+
+@router.post("/entries/{entry_id}/undismiss", response_model=FoodEntryOut)
+async def undismiss_entry(entry_id: str, user: User = Depends(acting_user), db: Session = Depends(get_db)) -> FoodEntryOut:
+    return _set_dismissed(db, user, entry_id, False)
 
 
 @router.delete("/entries/{entry_id}")
