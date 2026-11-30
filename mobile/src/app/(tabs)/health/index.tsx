@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { FoodDaySection } from "@/components/food";
 import { HealthReadings } from "@/components/healthReadings";
-import { Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
+import { Choice, Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
 import { RecentVitals, VitalsForm } from "@/components/vitals";
 import { useAuth } from "@/lib/auth";
 import { isoAddDays, relativeDayWord, shortDate, todayISO } from "@/lib/format";
@@ -13,6 +14,7 @@ export default function HealthScreen() {
   const unit = user?.units_weight ?? "kg";
   const today = todayISO();
   const [date, setDate] = useState(today);
+  const [section, setSection] = useState<"vitals" | "food">("vitals");
   const day = useVitals(date);
   const arrow = "h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2";
 
@@ -20,7 +22,7 @@ export default function HealthScreen() {
     <Screen>
       <View className="flex-row items-center justify-between">
         <View>
-          <Eyebrow>Daily vitals</Eyebrow>
+          <Eyebrow>{section === "food" ? "Food log" : "Daily vitals"}</Eyebrow>
           <H1 className="mt-1">Health</H1>
         </View>
         <View className="flex-row items-center gap-1">
@@ -41,10 +43,21 @@ export default function HealthScreen() {
         </View>
       </View>
 
-      {/* Section: Vitals. (A Food section will slot in below as its own screen.) */}
-      {day.isLoading ? <Skeleton height={380} /> : <VitalsForm key={`${date}-${unit}`} date={date} existing={day.data ?? null} unit={unit} />}
-      <HealthReadings date={date} />
-      <RecentVitals activeDate={date} onSelect={setDate} unit={unit} />
+      <View className="flex-row gap-2">
+        {(["vitals", "food"] as const).map((s) => (
+          <Choice key={s} label={s === "vitals" ? "Vitals" : "Food"} active={section === s} onPress={() => setSection(s)} />
+        ))}
+      </View>
+
+      {section === "food" ? (
+        <FoodDaySection date={date} />
+      ) : (
+        <>
+          {day.isLoading ? <Skeleton height={380} /> : <VitalsForm key={`${date}-${unit}`} date={date} existing={day.data ?? null} unit={unit} />}
+          <HealthReadings date={date} />
+          <RecentVitals activeDate={date} onSelect={setDate} unit={unit} />
+        </>
+      )}
     </Screen>
   );
 }

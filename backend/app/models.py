@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -43,6 +43,15 @@ class User(Base):
     is_owner: Mapped[bool] = mapped_column(Boolean, default=False)
     # Daily step goal; reaching it credits a planned day (ASC-73). 0 = off.
     step_goal: Mapped[int | None] = mapped_column(Integer, nullable=True, default=10000)
+    # Food log (ASC-62): display units for food amounts, and whether the day's
+    # workout calories raise the calorie target.
+    units_food: Mapped[str] = mapped_column(String, default="metric")  # metric | imperial
+    workout_calories_adjust_target: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Body profile for the suggested calorie target (from Apple Health or typed).
+    height_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    birth_date: Mapped[str | None] = mapped_column(String, nullable=True)  # YYYY-MM-DD
+    sex: Mapped[str | None] = mapped_column(String, nullable=True)  # female | male
+    goal_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -221,3 +230,158 @@ class OutboxEvent(Base):
     event_type: Mapped[str] = mapped_column(String, nullable=False)  # see docs/cadence-event-contract.md
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---- Food log (ASC-62) ----
+# Nutrient columns shared by catalog foods, custom foods, entries and saved-meal
+# items. Values are metric: grams, except sodium in milligrams.
+NUTRIENTS = ("calories", "protein_g", "carbs_g", "fat_g", "sugar_g", "fiber_g", "sodium_mg")
+
+
+class _Nutrients:
+    calories: Mapped[float | None] = mapped_column(Float, nullable=True)
+    protein_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    carbs_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fat_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sugar_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fiber_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sodium_mg: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class Food(_Nutrients, Base):
+    """A catalog food imported from a free database. Shared by all users, read-only.
+
+    Nutrients are per `basis_quantity` of `unit_type` (100 g, 100 ml, or 1 item).
+    `serving_quantity` + `serving_description` describe one typical serving in
+    the same unit (e.g. 30 g, "1 slice"). Searched through the `foods_fts` FTS5 table.
+    """
+
+    __tablename__ = "foods"
+    __table_args__ = (UniqueConstraint("source", "source_id", name="uq_foods_source_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)  # usda | off | mext
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    brand: Mapped[str | None] = mapped_column(String, nullable=True)
+    country: Mapped[str | None] = mapped_column(String, nullable=True)  # e.g. "jp"
+    unit_type: Mapped[str] = mapped_column(String, default="mass")  # mass | volume | count
+    basis_quantity: Mapped[float] = mapped_column(Float, default=100.0)
+    serving_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    serving_description: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    @property
+    def basis(self) -> str:
+        if self.unit_type == "count":
+            return "per item"
+        return f"per {self.basis_quantity:g} {'ml' if self.unit_type == 'volume' else 'g'}"
+
+
+class CustomFood(_Nutrients, Base):
+    """A food the user created (by hand or from a label photo). Same shape as Food."""
+
+    __tablename__ = "custom_foods"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    brand: Mapped[str | None] = mapped_column(String, nullable=True)
+    unit_type: Mapped[str] = mapped_column(String, default="count")
+    basis_quantity: Mapped[float] = mapped_column(Float, default=1.0)
+    serving_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    serving_description: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="manual")  # manual | label_scan
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FoodEntry(_Nutrients, Base):
+    """One logged food. An independent copy: nutrients are the totals for `quantity`.
+
+    Editing or deleting the food or saved meal it came from never changes it.
+    Deletes are soft (`deleted_at`) so the `updated_since` feed carries them.
+    """
+
+    __tablename__ = "food_entries"
+    __table_args__ = (
+        Index("ix_food_entries_user_date", "user_id", "local_date"),
+        Index("ix_food_entries_user_updated", "user_id", "updated_at"),
+    )
+
+    # Client-generated ids are accepted so an offline create replays idempotently.
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    local_date: Mapped[str] = mapped_column(String, nullable=False)  # YYYY-MM-DD, user's timezone
+    logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    meal: Mapped[str] = mapped_column(String, nullable=False)  # breakfast|lunch|dinner|snack
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    unit_type: Mapped[str] = mapped_column(String, default="count")  # mass | volume | count
+    quantity: Mapped[float | None] = mapped_column(Float, nullable=True)  # g, ml or items
+    serving_description: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, default="manual")
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)  # photo estimates, 0..1
+    food_ref: Mapped[str | None] = mapped_column(String, nullable=True)  # "catalog:<id>" | "custom:<id>"
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SavedMeal(Base):
+    __tablename__ = "saved_meals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    # Relative to the photo root (settings.food_photo_dir), e.g. "<user_id>/<meal_id>.jpg".
+    photo_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SavedMealItem(_Nutrients, Base):
+    """A snapshot of one item in a saved meal (nutrients are totals for `quantity`)."""
+
+    __tablename__ = "saved_meal_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    meal_id: Mapped[str] = mapped_column(String, ForeignKey("saved_meals.id"), nullable=False, index=True)
+    user_id: Mapped[str | None] = _user_fk()
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    unit_type: Mapped[str] = mapped_column(String, default="count")
+    quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    serving_description: Mapped[str | None] = mapped_column(String, nullable=True)
+    food_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class NutritionGoal(Base):
+    """Daily targets from `effective_from` on. The latest row on or before a date applies."""
+
+    __tablename__ = "nutrition_goals"
+    __table_args__ = (UniqueConstraint("user_id", "effective_from", name="uq_nutrition_goals_user_from"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = _user_fk()
+    effective_from: Mapped[str] = mapped_column(String, nullable=False)  # YYYY-MM-DD
+    calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    protein_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    carbs_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fat_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class FoodEstimateUsage(Base):
+    """Photo/label estimate calls per user per day (each one costs money)."""
+
+    __tablename__ = "food_estimate_usage"
+    __table_args__ = (UniqueConstraint("user_id", "usage_date", name="uq_food_estimate_usage_user_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.user_id"), nullable=False, index=True)
+    usage_date: Mapped[str] = mapped_column(String, nullable=False)
+    count: Mapped[int] = mapped_column(Integer, default=0)

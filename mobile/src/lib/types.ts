@@ -274,7 +274,17 @@ export interface User {
   eva_coached: boolean;
   /** Daily step goal; reaching it credits a planned day. 0 = off. */
   step_goal?: number;
+  /** Food log display units (ASC-62). The API is always metric. */
+  units_food?: FoodUnits;
+  /** Raise the day's calorie target by logged workout calories. */
+  workout_calories_adjust_target?: boolean;
+  height_cm?: number | null;
+  birth_date?: string | null;
+  sex?: "female" | "male" | null;
+  goal_weight_kg?: number | null;
 }
+
+export type FoodUnits = "metric" | "imperial";
 
 export interface AuthResult {
   token: string;

@@ -4,6 +4,7 @@
  * ordering is preserved. Cleared on sign-out (one account per device).
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { FoodEntryInput, FoodEntryPatch } from "./food/types";
 import type { HealthEntryInput, LogCreate, LogPatch } from "./types";
 
 const KEY = "cadence.offline_queue.v1";
@@ -11,12 +12,18 @@ const KEY = "cadence.offline_queue.v1";
 export type QueuedItem =
   | { client_id: string; created_at: number; seq: number; kind: "create"; payload: LogCreate }
   | { client_id: string; created_at: number; seq: number; kind: "patch"; log_id: string; payload: LogPatch }
-  | { client_id: string; created_at: number; seq: number; kind: "vitals"; date: string; payload: HealthEntryInput };
+  | { client_id: string; created_at: number; seq: number; kind: "vitals"; date: string; payload: HealthEntryInput }
+  | { client_id: string; created_at: number; seq: number; kind: "food_create"; payload: FoodEntryInput }
+  | { client_id: string; created_at: number; seq: number; kind: "food_patch"; entry_id: string; payload: FoodEntryPatch }
+  | { client_id: string; created_at: number; seq: number; kind: "food_delete"; entry_id: string };
 
 type NewItem =
   | { kind: "create"; payload: LogCreate }
   | { kind: "patch"; log_id: string; payload: LogPatch }
-  | { kind: "vitals"; date: string; payload: HealthEntryInput };
+  | { kind: "vitals"; date: string; payload: HealthEntryInput }
+  | { kind: "food_create"; payload: FoodEntryInput }
+  | { kind: "food_patch"; entry_id: string; payload: FoodEntryPatch }
+  | { kind: "food_delete"; entry_id: string };
 
 let seq = 0;
 // Serialize read-modify-write cycles so concurrent enqueues don't drop items.

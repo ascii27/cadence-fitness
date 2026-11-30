@@ -34,6 +34,8 @@ export function useAppSync(enabled: boolean) {
           invalidateDays(qc);
           qc.invalidateQueries({ queryKey: ["vitals"] });
           qc.invalidateQueries({ queryKey: ["vitals-recent"] });
+          qc.invalidateQueries({ queryKey: ["food-day"] });
+          qc.invalidateQueries({ queryKey: ["food-recent"] });
         }
       }
       await refresh();

@@ -29,7 +29,7 @@ describe("offline queue", () => {
     await queue.enqueue({ kind: "create", payload: log("2026-07-03") });
     const sent: string[] = [];
     const res = await queue.flush(async (item) => {
-      const d = (item.payload as { session_date: string }).session_date;
+      const d = ((item as { payload: { session_date: string } }).payload).session_date;
       if (d === "2026-07-02") throw new Error("offline");
       sent.push(d);
     });

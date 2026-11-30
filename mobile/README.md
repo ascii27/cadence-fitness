@@ -75,3 +75,19 @@ once the preview build is installed. Updates are checked on launch and apply on 
 - **Cadence → Health:** completed/partial sessions are saved as workouts, unless the log came from a Health
   workout or another app (Watch, Strava…) already recorded a workout that day. Editing duration or status rewrites the workout.
 - **Sign out** clears the token, cached data, the offline queue and the Health sync state (one account per device).
+
+## Food log (ASC-62)
+
+- **Where:** Health tab → Food. Add flow is the `src/app/food/` modal stack (search, quick add,
+  custom food, photo / label estimate, goals, data sources). Logic lives in `src/lib/food/`.
+- **Units:** the API is metric (g, ml, item counts). `units_food` only changes display/entry;
+  counted foods are never converted.
+- **Offline:** entry create/edit/delete use the shared offline queue (`food_create`,
+  `food_patch`, `food_delete`). Entries carry a client id, so a replay never duplicates; queued
+  entries show in the day marked "Not synced". Photo estimates, custom foods and saved meals
+  need a connection.
+- **Photos:** downscaled to 1568 px (JPEG 0.7) before upload. The estimate endpoint never stores
+  the image. After a photo meal is logged the app asks to save it as a meal; only on yes is the
+  photo uploaded. The local copy is deleted when the prompt resolves or the screen closes.
+- **Native change:** `expo-image-picker` adds camera/photo-library permission strings, so this
+  needs a new EAS build (`npm run build:preview`), not an OTA update.

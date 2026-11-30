@@ -33,6 +33,7 @@ function RootNavigator() {
       <Stack.Protected guard={where === "app"}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="log" options={{ presentation: "modal" }} />
+        <Stack.Screen name="food" options={{ presentation: "modal" }} />
         <Stack.Screen
           name="goals"
           options={{

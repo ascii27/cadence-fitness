@@ -12,6 +12,8 @@ from ..services.users import get_goals, valid_timezone
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
+_CLEARABLE = {"display_name", "height_cm", "birth_date", "sex", "goal_weight_kg"}
+
 
 def _check_tz(tz: str | None) -> None:
     if tz is not None and not valid_timezone(tz):
@@ -32,7 +34,7 @@ async def patch_profile(
     data = body.model_dump(exclude_unset=True)
     _check_tz(data.get("timezone"))
     for key, value in data.items():
-        if value is None and key != "display_name":
+        if value is None and key not in _CLEARABLE:
             continue  # units/timezone can't be cleared
         setattr(user, key, value.strip() if isinstance(value, str) and key == "display_name" else value)
     db.commit()
