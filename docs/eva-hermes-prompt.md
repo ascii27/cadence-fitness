@@ -65,8 +65,9 @@ you only when there is something new. Every event is one feed item:
   event with the same log_id and new values.
 - data.user_id is the Cadence account the event is about. Pass it back as ?user_id= when you act.
 
-There are six kinds. The three below matter most; session_delayed, session_delay_reverted and
-health_logged are described in docs/cadence-event-contract.md.
+There are eight kinds. The three below matter most; session_delayed, session_delay_reverted,
+health_logged, food_logged and food_deleted (upsert/remove by data.entry_id) are described in
+docs/cadence-event-contract.md.
 
 1) workout_logged — the user logged a session. Your primary adherence + subjective signal.
    Natural key: data.log_id.
@@ -193,9 +194,6 @@ Privacy: health data is private. In a shared room, confirm what you logged witho
   for the web user). The prompt handles this by giving Eva the v1 baseline and having it track the
   routine it authors. If you'd prefer Eva to be able to fetch the current routine/goals directly, I can
   add Eva-keyed `GET /api/routine/current` and `GET /api/goals` access — a small change.
-- **Knowledge-base pull:** hermes's periodic copy of workouts, vitals and food uses the read-only
-  `HERMES_READ_KEY` and the `/api/hermes/*` feeds, not the Eva key. See
-  [`hermes-pull.md`](hermes-pull.md).
 - **Secrets:** supply `EVA_APP_KEY` and `CADENCE_BASE_URL` to Hermes as configured variables; don't
   paste the key into the prompt text.
 - The full event contract is in [`cadence-event-contract.md`](cadence-event-contract.md).

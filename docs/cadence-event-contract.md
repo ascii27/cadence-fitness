@@ -48,7 +48,7 @@ Authorization: Bearer {EVA_APP_KEY}
 | item field | meaning |
 |---|---|
 | `seq` | position in the event log; unique, only goes up |
-| `kind` | `workout_logged \| milestone \| routine_reverted \| session_delayed \| session_delay_reverted \| health_logged` — branch on this |
+| `kind` | `workout_logged \| milestone \| routine_reverted \| session_delayed \| session_delay_reverted \| health_logged \| food_logged \| food_deleted` — branch on this |
 | `occurred_at` | when Cadence recorded it (UTC); use for recency |
 | `data` | kind-specific body, described per kind in §4 |
 
@@ -65,8 +65,9 @@ Authorization: Bearer {EVA_APP_KEY}
 
 ### 4.1 `workout_logged` — the user logged a session
 
-**Fires:** every time the user saves a workout log (today or a back-dated entry). This is the primary
-adherence signal and the most frequent event.
+**Fires:** every time the user saves a workout log (today or a back-dated entry), and when a saved
+log is corrected (`PATCH /api/sessions/{log_id}`, ASC-63). Eva's own logging from conversation fires
+it too. This is the primary adherence signal and the most frequent event.
 
 **Dedupe / upsert key:** `data.log_id` (one stable id per session date; later `occurred_at` wins).
 
@@ -288,6 +289,61 @@ the user can re-save a day's vitals).
 weight and blood-pressure **trends** (not single readings) inform longer-term goal tuning. Any single
 metric may be absent — never assume a full set.
 
+### 4.7 `food_logged` — a food log entry was added or changed (ASC-63)
+
+**Fires:** when an entry is created (typed, searched, photo/label estimate, or Eva from conversation),
+edited, dismissed, or copied in from a saved meal (one event per item). Each event carries the entry
+**as it now stands**.
+
+**Dedupe / upsert key:** `data.entry_id` (later `seq` wins).
+
+```json
+{
+  "seq": 1043,
+  "kind": "food_logged",
+  "occurred_at": "2026-11-30T03:10:00.123456Z",
+  "data": {
+    "entry_id": "9f1c…",
+    "local_date": "2026-11-30",
+    "logged_at": "2026-11-30T03:09:58.000000",
+    "meal": "lunch",
+    "name": "Salmon onigiri",
+    "quantity": 1,
+    "unit_type": "count",
+    "serving_description": "1 onigiri",
+    "calories": 210,
+    "protein_g": 7,
+    "carbs_g": 38,
+    "fat_g": 3,
+    "sugar_g": null,
+    "fiber_g": null,
+    "sodium_mg": 480,
+    "source": "photo_estimate",
+    "confidence": 0.7,
+    "dismissed": false,
+    "notes": null,
+    "user_id": "3b0d…"
+  }
+}
+```
+
+| field | how Eva should read it |
+|---|---|
+| `local_date` | the user's calendar day the food counts toward; use it for daily totals |
+| `meal` | `breakfast \| lunch \| dinner \| snack` |
+| nutrients | grams, except `sodium_mg`; `calories` is kcal. Any nutrient may be `null` (unknown, not zero) |
+| `source`, `confidence` | how it was entered: `manual \| quick_add \| database \| photo_estimate \| label_scan \| eva_voice \| eva_photo \| healthkit`. Estimates carry a 0–1 `confidence` |
+| `dismissed` | `true` → the user marked it as not eaten: leave it out of totals but keep the row |
+
+### 4.8 `food_deleted` — a food log entry was removed (ASC-63)
+
+**Fires:** once, when an entry is deleted. **Key:** `data.entry_id`. Body: `entry_id`, `local_date`,
+`deleted_at` (UTC, no `Z`), `user_id`. Drop the entry from the store and from that day's totals.
+
+**How Eva should act on food:** intake is **context for the fat-loss goal and recovery**, not a
+score. Reason over daily totals and weekly trends, not single entries. It is private: never read
+calories or weights aloud in a shared room unless the user asked (ASC-56 device rules).
+
 ---
 
 ## 5. How Eva acts back (inbound API)
@@ -300,6 +356,9 @@ directly at `https://cadence-fitness.exe.xyz`, authenticating with `Authorizatio
 |---|---|
 | `PUT /api/routine` | Replace the routine (new version + `reason`). Auto-applies; user can revert within 7 days (→ may produce a `routine_reverted` event). |
 | `PATCH /api/goals` | Update goals / constraints. |
+| `PUT /api/vitals/{date}` | Save that day's vitals (only the sent fields change). Fires `health_logged`. |
+| `POST /api/sessions/log`, `PATCH /api/sessions/{log_id}` | Log or correct a workout. Fires `workout_logged`. |
+| `/api/food/entries` (POST, PATCH, DELETE) | Log, edit or remove food. Fires `food_logged` / `food_deleted`. |
 | `GET /api/state` | **Catch-up / reconciliation.** Returns `routine_version`, `last_log_date`, and a 30-day adherence summary. Use this if events were missed or to confirm current state before acting. |
 
 Every call takes an optional **`?user_id=<id>`** (from the event's `data.user_id`). Without it the
@@ -314,7 +373,8 @@ routine" banner — write it for a human.
 ## 6. Quick handling checklist for Eva
 
 1. Branch on `kind`.
-2. Dedupe on the kind's natural key (`log_id`; `streak_days`+`log_id`; `from_version`+`to_version`).
+2. Dedupe on the kind's natural key (`log_id`; `streak_days`+`log_id`; `from_version`+`to_version`;
+   `entry_date` for vitals; `entry_id` for food).
 3. Process items in `seq` order; for `workout_logged`, upsert by `log_id`.
 4. Update the adherence/recovery model; weight `joint_pain` heavily (binding constraint).
 5. On `routine_reverted`, suppress the rejected change and learn from it.

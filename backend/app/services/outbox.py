@@ -90,6 +90,43 @@ def health_logged_payload(entry) -> dict:
     }
 
 
+def _iso(dt) -> str | None:
+    return dt.isoformat() if dt is not None else None
+
+
+def food_logged_payload(entry) -> dict:
+    """A food log entry as it now stands (create or edit). Natural key: `entry_id`."""
+    return {
+        "entry_id": entry.id,
+        "local_date": entry.local_date,
+        "logged_at": _iso(entry.logged_at),
+        "meal": entry.meal,
+        "name": entry.name,
+        "quantity": entry.quantity,
+        "unit_type": entry.unit_type,
+        "serving_description": entry.serving_description,
+        "calories": entry.calories,
+        "protein_g": entry.protein_g,
+        "carbs_g": entry.carbs_g,
+        "fat_g": entry.fat_g,
+        "sugar_g": entry.sugar_g,
+        "fiber_g": entry.fiber_g,
+        "sodium_mg": entry.sodium_mg,
+        "source": entry.source,
+        "confidence": entry.confidence,
+        "dismissed": entry.dismissed_at is not None,
+        "notes": entry.notes,
+    }
+
+
+def food_deleted_payload(entry) -> dict:
+    return {
+        "entry_id": entry.id,
+        "local_date": entry.local_date,
+        "deleted_at": _iso(entry.deleted_at),
+    }
+
+
 def routine_reverted_payload(from_version: int, to_version: int) -> dict:
     return {
         "from_version": from_version,

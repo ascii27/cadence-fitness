@@ -13,7 +13,7 @@ from . import auth
 from .config import get_settings
 from .db import SessionLocal, migrate
 from .routers import (
-    activity, adherence, eva, exercises, food, goals, health, hermes, me, metrics, routines, sessions, state, vitals,
+    activity, adherence, eva, exercises, food, goals, health, me, metrics, routines, sessions, state, vitals,
 )
 from .services.repair import repair_log_sessions
 from .services.seed import ensure_seed
@@ -67,7 +67,6 @@ def create_app() -> FastAPI:
     app.include_router(metrics.router)
     app.include_router(eva.router)
     app.include_router(food.router)
-    app.include_router(hermes.router)
 
     _mount_spa(app)
     return app

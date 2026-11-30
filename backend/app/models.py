@@ -98,7 +98,6 @@ class Goals(Base):
 
 class SessionLog(Base):
     __tablename__ = "session_logs"
-    __table_args__ = (Index("ix_session_logs_user_updated", "user_id", "updated_at"),)
 
     log_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     user_id: Mapped[str | None] = _user_fk()
@@ -121,8 +120,6 @@ class SessionLog(Base):
     # UUID of the linked Apple Health workout (imported, or written by the app).
     healthkit_workout_id: Mapped[str | None] = mapped_column(String, nullable=True)
     routine_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Bumped on every change; the hermes feed pages on it (ASC-63).
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class SessionDelay(Base):
@@ -152,10 +149,7 @@ class HealthEntry(Base):
     """
 
     __tablename__ = "health_entries"
-    __table_args__ = (
-        UniqueConstraint("user_id", "entry_date", name="uq_health_entries_user_date"),
-        Index("ix_health_entries_user_updated", "user_id", "updated_at"),
-    )
+    __table_args__ = (UniqueConstraint("user_id", "entry_date", name="uq_health_entries_user_date"),)
 
     entry_id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     user_id: Mapped[str | None] = _user_fk()

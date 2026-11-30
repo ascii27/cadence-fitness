@@ -326,6 +326,9 @@ async def patch_log(
     data = body.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(logentry, key, value)
+    db.flush()
+    # Same kind as a fresh log: consumers upsert by log_id (ASC-63).
+    outbox.enqueue(db, user, "workout_logged", outbox.workout_logged_payload(logentry))
     db.commit()
     db.refresh(logentry)
     return SessionLogOut.model_validate(logentry)

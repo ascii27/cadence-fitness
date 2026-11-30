@@ -41,7 +41,6 @@ _ADDED_COLUMNS = {
         "variant": "VARCHAR",
         "user_id": _USER_FK,
         "healthkit_workout_id": "VARCHAR",
-        "updated_at": "DATETIME",
     },
     "routines": {"user_id": _USER_FK},
     "session_delays": {"user_id": _USER_FK},
@@ -69,8 +68,6 @@ _ADDED_INDEXES = [
     "CREATE INDEX IF NOT EXISTS ix_outbox_events_user_id ON outbox_events (user_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ix_goals_user_id ON goals (user_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_health_entries_user_date ON health_entries (user_id, entry_date)",
-    "CREATE INDEX IF NOT EXISTS ix_session_logs_user_updated ON session_logs (user_id, updated_at)",
-    "CREATE INDEX IF NOT EXISTS ix_health_entries_user_updated ON health_entries (user_id, updated_at)",
 ]
 
 
@@ -185,14 +182,6 @@ FOODS_FTS_DDL = (
 )
 
 
-def backfill_updated_at(eng=None) -> None:
-    """Session logs predating `updated_at` (ASC-63) take their `logged_at`. Idempotent."""
-    eng = eng or engine
-    with eng.begin() as conn:
-        if _table_exists(conn, "session_logs"):
-            conn.execute(text("UPDATE session_logs SET updated_at = logged_at WHERE updated_at IS NULL"))
-
-
 def ensure_food_fts(eng=None) -> None:
     eng = eng or engine
     if eng.dialect.name != "sqlite":
@@ -212,7 +201,6 @@ def migrate(eng=None) -> None:
     ensure_columns(eng)
     ensure_outbox_schema(eng)
     ensure_indexes(eng)
-    backfill_updated_at(eng)
     ensure_food_fts(eng)
 
 
