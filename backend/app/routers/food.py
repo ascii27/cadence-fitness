@@ -41,6 +41,7 @@ from ..schemas_food import (
     SavedMealIn,
     SavedMealItemOut,
     SavedMealOut,
+    SavedMealPatch,
 )
 from ..services import food
 from ..services.food_estimate import EstimateError, estimate as run_estimate, sniff_image_type
@@ -201,13 +202,22 @@ def _own_custom(db: Session, user: User, food_id: str) -> CustomFood:
 
 
 @router.get("/custom", response_model=list[CustomFoodOut])
-async def list_custom(user: User = Depends(acting_user), db: Session = Depends(get_db)) -> list[CustomFoodOut]:
+async def list_custom(
+    q: str | None = Query(default=None, max_length=100, description="Filter by name or brand (all words)"),
+    user: User = Depends(acting_user),
+    db: Session = Depends(get_db),
+) -> list[CustomFoodOut]:
     rows = db.execute(
         select(CustomFood)
         .where(CustomFood.user_id == user.user_id, CustomFood.deleted_at.is_(None))
         .order_by(CustomFood.name)
     ).scalars()
-    return [CustomFoodOut.model_validate(r) for r in rows]
+    return [CustomFoodOut.model_validate(r) for r in rows if food.matches_words(q, r.name, r.brand)]
+
+
+@router.get("/custom/{food_id}", response_model=CustomFoodOut)
+async def get_custom(food_id: str, user: User = Depends(acting_user), db: Session = Depends(get_db)) -> CustomFoodOut:
+    return CustomFoodOut.model_validate(_own_custom(db, user, food_id))
 
 
 @router.post("/custom", response_model=CustomFoodOut, status_code=201)
@@ -274,6 +284,7 @@ def _meal_out(db: Session, meal: SavedMeal) -> SavedMealOut:
         items=[SavedMealItemOut.model_validate(i) for i in items],
         totals=food.totals(items),
         created_at=meal.created_at,
+        updated_at=meal.updated_at,
     )
 
 
@@ -285,11 +296,16 @@ def _own_meal(db: Session, user: User, meal_id: str) -> SavedMeal:
 
 
 @router.get("/meals", response_model=list[SavedMealOut])
-async def list_meals(user: User = Depends(acting_user), db: Session = Depends(get_db)) -> list[SavedMealOut]:
+async def list_meals(
+    q: str | None = Query(default=None, max_length=100, description="Filter by meal or item name (all words)"),
+    user: User = Depends(acting_user),
+    db: Session = Depends(get_db),
+) -> list[SavedMealOut]:
     rows = db.execute(
         select(SavedMeal).where(SavedMeal.user_id == user.user_id).order_by(SavedMeal.created_at.desc())
     ).scalars()
-    return [_meal_out(db, m) for m in rows]
+    out = [_meal_out(db, m) for m in rows]
+    return [m for m in out if food.matches_words(q, m.name, *(i.name for i in m.items))]
 
 
 @router.post("/meals", response_model=SavedMealOut, status_code=201)
@@ -303,8 +319,7 @@ async def create_meal(body: SavedMealIn, user: User = Depends(acting_user), db: 
     meal = SavedMeal(user_id=user.user_id, name=body.name.strip(), **({"id": body.id} if body.id else {}))
     db.add(meal)
     db.flush()
-    for pos, item in enumerate(body.items):
-        db.add(SavedMealItem(meal_id=meal.id, user_id=user.user_id, position=pos, **item.model_dump()))
+    _set_items(db, user, meal, body.items)
     db.commit()
     return _meal_out(db, meal)
 
@@ -312,6 +327,30 @@ async def create_meal(body: SavedMealIn, user: User = Depends(acting_user), db: 
 @router.get("/meals/{meal_id}", response_model=SavedMealOut)
 async def get_meal(meal_id: str, user: User = Depends(acting_user), db: Session = Depends(get_db)) -> SavedMealOut:
     return _meal_out(db, _own_meal(db, user, meal_id))
+
+
+def _set_items(db: Session, user: User, meal: SavedMeal, items) -> None:
+    for old in _meal_items(db, meal.id):
+        db.delete(old)
+    db.flush()
+    for pos, item in enumerate(items):
+        db.add(SavedMealItem(meal_id=meal.id, user_id=user.user_id, position=pos, **item.model_dump()))
+
+
+@router.patch("/meals/{meal_id}", response_model=SavedMealOut)
+async def patch_meal(
+    meal_id: str, body: SavedMealPatch, user: User = Depends(acting_user), db: Session = Depends(get_db)
+) -> SavedMealOut:
+    """Rename a saved meal and/or replace its items (the full list, in order).
+    Entries already logged from it are copies and don't change."""
+    meal = _own_meal(db, user, meal_id)
+    if body.name is not None:
+        meal.name = body.name.strip()
+    if body.items is not None:
+        _set_items(db, user, meal, body.items)
+    meal.updated_at = utcnow()
+    db.commit()
+    return _meal_out(db, meal)
 
 
 @router.delete("/meals/{meal_id}")
@@ -383,7 +422,26 @@ async def upload_meal_photo(
     if old is not None and old.name != f"{meal.id}{ext}":
         old.unlink(missing_ok=True)
     meal.photo_path = rel
+    meal.updated_at = utcnow()
     db.commit()
+    return _meal_out(db, meal)
+
+
+@router.delete("/meals/{meal_id}/photo", response_model=SavedMealOut)
+async def delete_meal_photo(
+    meal_id: str,
+    user: User = Depends(acting_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SavedMealOut:
+    """Remove a saved meal's photo (the file is deleted from the server); the meal stays."""
+    meal = _own_meal(db, user, meal_id)
+    path = _photo_file(settings, meal)
+    meal.photo_path = None
+    meal.updated_at = utcnow()
+    db.commit()
+    if path is not None:
+        path.unlink(missing_ok=True)
     return _meal_out(db, meal)
 
 

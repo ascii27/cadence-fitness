@@ -139,6 +139,7 @@ export interface SavedMeal {
   items: SavedMealItem[];
   totals: Totals;
   created_at: string;
+  updated_at: string;
 }
 
 export interface MealEstimateItem {

@@ -19,6 +19,8 @@ export default function FoodLayout() {
       <Stack.Screen name="quick" options={{ title: "Quick add" }} />
       <Stack.Screen name="custom" options={{ title: "Create food" }} />
       <Stack.Screen name="photo" options={{ title: "Photo estimate" }} />
+      <Stack.Screen name="manage" options={{ title: "Saved meals & foods" }} />
+      <Stack.Screen name="meal" options={{ title: "Saved meal" }} />
       <Stack.Screen name="goals" options={{ title: "Food goals" }} />
       <Stack.Screen name="sources" options={{ title: "Food data sources" }} />
     </Stack>

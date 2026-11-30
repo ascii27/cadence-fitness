@@ -223,6 +223,15 @@ def search_catalog(db: Session, q: str, limit: int) -> list[Food]:
     return [by_id[i] for i in ids if i in by_id]
 
 
+def matches_words(q: str | None, *fields: str | None) -> bool:
+    """True when every word of `q` appears in one of the fields (case-insensitive). Blank `q` matches all."""
+    words = (q or "").lower().split()
+    if not words:
+        return True
+    hay = " ".join(f for f in fields if f).lower()
+    return all(w in hay for w in words)
+
+
 def search(db: Session, user_id: str, q: str, limit: int = 30) -> list[FoodItemOut]:
     """The user's recent/frequent foods first, then their custom foods, then the catalog."""
     q = q.strip()

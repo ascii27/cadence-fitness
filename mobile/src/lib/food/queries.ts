@@ -252,8 +252,76 @@ export function uploadMealPhoto(mealId: string, uri: string) {
   return api.upload<SavedMeal>(`/api/food/meals/${mealId}/photo`, form);
 }
 
-export function mealPhotoUrl(mealId: string): string {
-  return `${API_URL}/api/food/meals/${mealId}/photo`;
+/** The photo URL changes when the meal does, so a replaced photo isn't served from the image cache. */
+export function mealPhotoUrl(meal: Pick<SavedMeal, "id" | "updated_at">): string {
+  return `${API_URL}/api/food/meals/${meal.id}/photo?v=${encodeURIComponent(meal.updated_at ?? "")}`;
+}
+
+// ---- Managing saved meals and custom foods (ASC-85). These need a connection. ----
+function putMeal(qc: QueryClient, meal: SavedMeal) {
+  qc.setQueryData<SavedMeal[]>(["food-meals"], (list) => list?.map((m) => (m.id === meal.id ? meal : m)));
+}
+
+export function useUpdateSavedMeal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; name?: string; items?: SavedMealItem[] }) =>
+      api.patch<SavedMeal>(`/api/food/meals/${id}`, body),
+    onSuccess: (meal) => putMeal(qc, meal),
+  });
+}
+
+export function useReplaceMealPhoto() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, uri }: { id: string; uri: string }) => uploadMealPhoto(id, uri),
+    onSuccess: (meal) => putMeal(qc, meal),
+  });
+}
+
+export function useRemoveMealPhoto() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<SavedMeal>(`/api/food/meals/${id}/photo`),
+    onSuccess: (meal) => putMeal(qc, meal),
+  });
+}
+
+/** Deletes the meal and its photo on the server. Entries logged from it stay. */
+export function useDeleteSavedMeal() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/api/food/meals/${id}`),
+    onSuccess: (_res, id) => {
+      qc.setQueryData<SavedMeal[]>(["food-meals"], (list) => list?.filter((m) => m.id !== id));
+      qc.invalidateQueries({ queryKey: ["food-meals"] });
+    },
+  });
+}
+
+function invalidateCustom(qc: QueryClient) {
+  qc.invalidateQueries({ queryKey: ["food-custom"] });
+  qc.invalidateQueries({ queryKey: ["food-search"] });
+}
+
+export function useUpdateCustomFood() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: CustomFoodInput }) => api.patch<CustomFood>(`/api/food/custom/${id}`, body),
+    onSuccess: () => invalidateCustom(qc),
+  });
+}
+
+/** Past entries are copies, so they keep their numbers. */
+export function useDeleteCustomFood() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/api/food/custom/${id}`),
+    onSuccess: (_res, id) => {
+      qc.setQueryData<CustomFood[]>(["food-custom"], (list) => list?.filter((f) => f.id !== id));
+      invalidateCustom(qc);
+    },
+  });
 }
 
 export function estimateFood(uri: string, mode: "meal"): Promise<MealEstimate>;

@@ -310,6 +310,72 @@ def test_saved_meal_photo_lifecycle(user_client):
     assert user_client.get(f"/api/food/meals/{m['id']}").status_code == 404
 
 
+def test_saved_meal_edit_keeps_logged_entries(user_client):
+    m = user_client.post("/api/food/meals", json={"name": "Teishoku", "items": [
+        {"name": "Rice", "unit_type": "mass", "quantity": 150, "calories": 250},
+        {"name": "Miso soup", "unit_type": "volume", "quantity": 200, "calories": 60},
+    ]}).json()
+    user_client.post(f"/api/food/meals/{m['id']}/log", json={"meal": "dinner", "local_date": "2026-11-20"})
+
+    r = user_client.patch(f"/api/food/meals/{m['id']}", json={"name": "  Big teishoku ", "items": [
+        {"name": "Rice", "unit_type": "mass", "quantity": 300, "calories": 500},
+        {"name": "Salmon", "unit_type": "mass", "quantity": 80, "calories": 160, "protein_g": 18},
+    ]})
+    assert r.status_code == 200
+    got = r.json()
+    assert got["name"] == "Big teishoku"
+    assert [i["name"] for i in got["items"]] == ["Rice", "Salmon"]
+    assert got["totals"]["calories"] == 660 and got["totals"]["protein_g"] == 18
+    assert got["updated_at"] >= m["updated_at"]
+    # Rename only: items untouched.
+    assert user_client.patch(f"/api/food/meals/{m['id']}", json={"name": "Dinner"}).json()["totals"]["calories"] == 660
+    # An empty item list is rejected (delete the meal instead).
+    assert user_client.patch(f"/api/food/meals/{m['id']}", json={"items": []}).status_code == 422
+    # The earlier log is a copy.
+    assert user_client.get("/api/food/day?date=2026-11-20").json()["totals"]["calories"] == 310
+    assert make_user_client().patch(f"/api/food/meals/{m['id']}", json={"name": "x"}).status_code == 404
+
+
+def test_saved_meal_photo_replace_and_remove(user_client):
+    m = user_client.post("/api/food/meals", json={"name": "Bento", "items": [{"name": "Bento", "calories": 700}]}).json()
+    folder = _photo_root() / user_client.user["user_id"]
+    png = b"\x89PNG\r\n\x1a\nfake-png"
+    user_client.post(f"/api/food/meals/{m['id']}/photo", files={"photo": ("m.png", png, "image/png")})
+    assert (folder / f"{m['id']}.png").exists()
+    # Replacing with another type removes the old file.
+    jpeg = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
+    user_client.post(f"/api/food/meals/{m['id']}/photo", files={"photo": ("m.jpg", jpeg, "image/jpeg")})
+    assert not (folder / f"{m['id']}.png").exists()
+    assert (folder / f"{m['id']}.jpg").read_bytes() == jpeg
+
+    assert make_user_client().delete(f"/api/food/meals/{m['id']}/photo").status_code == 404
+    assert (folder / f"{m['id']}.jpg").exists()
+    r = user_client.delete(f"/api/food/meals/{m['id']}/photo")
+    assert r.status_code == 200 and not r.json()["has_photo"]
+    assert not (folder / f"{m['id']}.jpg").exists()
+    assert user_client.get(f"/api/food/meals/{m['id']}/photo").status_code == 404
+    assert user_client.get(f"/api/food/meals/{m['id']}").status_code == 200  # the meal stays
+    assert user_client.delete(f"/api/food/meals/{m['id']}/photo").status_code == 200  # idempotent
+
+
+def test_saved_meals_and_custom_foods_search(user_client):
+    user_client.post("/api/food/meals", json={"name": "Usual breakfast", "items": [{"name": "Natto", "calories": 90}]})
+    user_client.post("/api/food/meals", json={"name": "Curry night", "items": [{"name": "Katsu curry", "calories": 900}]})
+    names = lambda r: sorted(m["name"] for m in r.json())  # noqa: E731
+    assert names(user_client.get("/api/food/meals?q=natto")) == ["Usual breakfast"]
+    assert names(user_client.get("/api/food/meals?q=CURRY night")) == ["Curry night"]
+    assert names(user_client.get("/api/food/meals?q=")) == ["Curry night", "Usual breakfast"]
+    assert user_client.get("/api/food/meals?q=pizza").json() == []
+
+    f = user_client.post("/api/food/custom", json={"name": "Protein bar", "brand": "Acme", "calories": 210}).json()
+    user_client.post("/api/food/custom", json={"name": "Granola", "calories": 400})
+    assert [x["name"] for x in user_client.get("/api/food/custom?q=acme").json()] == ["Protein bar"]
+    assert user_client.get(f"/api/food/custom/{f['id']}").json()["brand"] == "Acme"
+    assert make_user_client().get(f"/api/food/custom/{f['id']}").status_code == 404
+    user_client.delete(f"/api/food/custom/{f['id']}")
+    assert user_client.get(f"/api/food/custom/{f['id']}").status_code == 404
+
+
 def test_saved_meal_client_id_idempotent(user_client):
     body = {"id": "meal_abc12345", "name": "Usual", "items": [{"name": "Natto", "calories": 90}]}
     assert user_client.post("/api/food/meals", json=body).json()["id"] == "meal_abc12345"
