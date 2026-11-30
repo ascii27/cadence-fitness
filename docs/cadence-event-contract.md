@@ -1,6 +1,6 @@
-# `cadence_event` — Consumer Guide for Hermes / Eva
+# Cadence events — Consumer Guide for Hermes / Eva
 
-How Cadence emits events to Jester, and how the **Eva** agent (on Hermes) should interpret and act
+How Eva (on Hermes) reads Cadence's events from the changes feed, and how it should interpret and act
 on them. This is the consumer-facing companion to the producer contract in
 `docs/superpowers/specs/2026-06-28-cadence-phase1-design.md` §9.
 
@@ -9,54 +9,30 @@ on them. This is the consumer-facing companion to the producer contract in
 ## 1. What this is
 
 Cadence is a goal-driven fitness app. It has **no coaching logic of its own** — it surfaces a routine,
-captures the user's workout outcomes, and reports them. Eva owns all tuning. These events are how Eva
+captures the user's workout outcomes, and records them. Eva owns all tuning. These events are how Eva
 *senses* what the user actually did so it can retune the routine and goals over time.
 
-Every event is one Jester item of a **single type: `cadence_event`**. The specific kind is in the
-`event_type` field. Eva should branch on `event_type`.
+Cadence pushes nothing. Every event is a row in Cadence's event log, written in the same transaction
+as the user action and never deleted. The hermes poller pulls new rows from `GET /api/eva/changes`
+(§3) every 15 minutes and wakes Eva only when there is something new. Each item's `kind` says what
+happened. Eva should branch on `kind`.
 
-## 2. Delivery semantics (read this first)
+## 2. Semantics (read this first)
 
-- **Multi-user (ASC-60).** Cadence now has several accounts. Every event's `data` carries
+- **Multi-user (ASC-60).** Cadence has several accounts. Every event's `data` carries
   **`user_id`** — the Cadence account it is about. Only accounts with Eva coaching enabled
-  (`eva_coached`; today only Michael's) emit events at all. Scope every dedupe key below by
+  (`eva_coached`; today only Michael's) produce events at all. Scope every dedupe key below by
   `user_id`, and pass the same `user_id` back on inbound calls (`?user_id=`; omitted = Michael).
+- **Each event appears once, in `seq` order.** `seq` is unique and only goes up, so dedupe on `seq`
+  if the poller re-reads a page (e.g. it crashed before saving `next`).
+- **The same thing can change more than once.** A re-saved log produces a new `workout_logged` event
+  with the same `log_id`. Upsert on each kind's natural key (§4) and let the later event win.
+- **Timestamps.** `occurred_at` is UTC ISO-8601 with a `Z` suffix (e.g. `2026-06-28T17:22:00.123456Z`).
+  Timestamps inside `data` (`reverted_at`) are UTC **without** a `Z`. `session_date` is the local
+  **calendar date** of the session (`YYYY-MM-DD`) — use it for adherence/streak reasoning, not
+  `occurred_at`.
 
-- **At-least-once.** Cadence uses a durable outbox with retries (up to 5 attempts, exponential
-  backoff). **Duplicates are possible.** Eva must handle events idempotently — dedupe on the natural
-  key for each kind (below), don't append blindly.
-- **Ordering is not guaranteed.** Use the `occurred_at` timestamp (ISO-8601) to order events, not
-  arrival order.
-- **Upsert, don't append, for `workout_logged`.** A given `log_id` can be re-sent with updated values
-  if the user re-saves that day's log. Treat the latest `occurred_at` for a `log_id` as the current
-  truth.
-- **Timestamps** (`occurred_at`, `reverted_at`) are UTC, ISO-8601, currently **without** a `Z` suffix
-  (e.g. `2026-06-28T17:22:00.123456`). `session_date` is the local **calendar date** of the session
-  (`YYYY-MM-DD`) — use it for adherence/streak reasoning, not `occurred_at`.
-
-## 3. Envelope
-
-```json
-{
-  "event_type": "workout_logged | milestone | routine_reverted | session_delayed | session_delay_reverted | health_logged",
-  "occurred_at": "2026-06-28T17:22:00.123456",
-  "data": { /* kind-specific */ }
-}
-```
-
-| field | meaning |
-|---|---|
-| `event_type` | which kind of event — branch on this |
-| `occurred_at` | when Cadence emitted it (UTC); use for ordering/recency |
-| `data` | kind-specific body, described per kind below |
-
----
-
-## 3a. Pulling events: `GET /api/eva/changes` (ASC-74)
-
-hermes polls Cadence instead of reading Jester (Jester is being retired; both run side by side
-until the poller is proven). The outbox is the event log: every event above is one row, written in
-the same transaction as the user action, never deleted.
+## 3. Pulling events: `GET /api/eva/changes` (ASC-74)
 
 ```
 GET https://cadence-fitness.exe.xyz/api/eva/changes?after=<seq>&limit=<n ≤ 200>
@@ -69,12 +45,17 @@ Authorization: Bearer {EVA_APP_KEY}
 }
 ```
 
-- `seq` is an integer that only goes up. Start at `after=0` for the full history. `limit`
+| item field | meaning |
+|---|---|
+| `seq` | position in the event log; unique, only goes up |
+| `kind` | `workout_logged \| milestone \| routine_reverted \| session_delayed \| session_delay_reverted \| health_logged` — branch on this |
+| `occurred_at` | when Cadence recorded it (UTC); use for recency |
+| `data` | kind-specific body, described per kind in §4 |
+
+- Start at `after=0` for the full history. Save `next` only once a batch is handled. `limit`
   defaults to 200; larger values are capped at 200.
-- `kind` is the `event_type` above; `data` is exactly the per-kind body in §4. `occurred_at` is
-  UTC with a `Z` suffix.
-- Only rows older than **60 seconds** are served, and only for accounts that are `eva_coached`.
-- Dedupe on `seq` (it's unique). The per-kind natural keys in §4 still apply for upserts.
+- Only rows older than **60 seconds** are served (so a row committed late can't be skipped by the
+  cursor), and only for accounts that are `eva_coached`.
 - **401** for a wrong or missing key. **503** when the server has no `EVA_APP_KEY` configured:
   every Eva route is then closed.
 
@@ -91,8 +72,9 @@ adherence signal and the most frequent event.
 
 ```json
 {
-  "event_type": "workout_logged",
-  "occurred_at": "2026-06-28T17:22:00.123456",
+  "seq": 1042,
+  "kind": "workout_logged",
+  "occurred_at": "2026-06-28T17:22:00.123456Z",
   "data": {
     "log_id": "8f3c1e2a-…",
     "session_type": "strength",
@@ -156,8 +138,9 @@ completed/partially completed (rest days don't break the streak). Emitted alongs
 
 ```json
 {
-  "event_type": "milestone",
-  "occurred_at": "2026-06-28T17:22:00.123456",
+  "seq": 1042,
+  "kind": "milestone",
+  "occurred_at": "2026-06-28T17:22:00.123456Z",
   "data": { "milestone_type": "streak", "streak_days": 7, "session_date": "2026-06-28", "log_id": "8f3c1e2a-…" }
 }
 ```
@@ -183,8 +166,9 @@ update). This is **direct negative feedback on Eva's last change.**
 
 ```json
 {
-  "event_type": "routine_reverted",
-  "occurred_at": "2026-06-28T17:22:00.123456",
+  "seq": 1042,
+  "kind": "routine_reverted",
+  "occurred_at": "2026-06-28T17:22:00.123456Z",
   "data": { "from_version": 4, "to_version": 3, "reverted_at": "2026-06-28T17:22:00.123456" }
 }
 ```
@@ -211,8 +195,9 @@ loses whatever it had planned (`negated_*`). A given occurrence can be delayed o
 
 ```json
 {
-  "event_type": "session_delayed",
-  "occurred_at": "2026-07-04T09:00:00.123456",
+  "seq": 1042,
+  "kind": "session_delayed",
+  "occurred_at": "2026-07-04T09:00:00.123456Z",
   "data": {
     "delay_id": "1c2b3a4d-…",
     "from_date": "2026-07-02", "to_date": "2026-07-03",
@@ -245,8 +230,9 @@ once-per-occurrence allowance is freed.
 
 ```json
 {
-  "event_type": "session_delay_reverted",
-  "occurred_at": "2026-07-04T10:00:00.123456",
+  "seq": 1042,
+  "kind": "session_delay_reverted",
+  "occurred_at": "2026-07-04T10:00:00.123456Z",
   "data": {
     "delay_id": "1c2b3a4d-…",
     "from_date": "2026-07-02", "to_date": "2026-07-03",
@@ -269,8 +255,9 @@ the user can re-save a day's vitals).
 
 ```json
 {
-  "event_type": "health_logged",
-  "occurred_at": "2026-07-11T07:30:00.123456",
+  "seq": 1042,
+  "kind": "health_logged",
+  "occurred_at": "2026-07-11T07:30:00.123456Z",
   "data": {
     "entry_date": "2026-07-11",
     "weight_kg": 80.9,
@@ -305,7 +292,7 @@ metric may be absent — never assume a full set.
 
 ## 5. How Eva acts back (inbound API)
 
-Events are one direction (Cadence → Jester → Eva). To change anything, Eva calls the Cadence backend
+Events are one direction (Cadence → feed → Eva). To change anything, Eva calls the Cadence backend
 directly at `https://cadence-fitness.exe.xyz`, authenticating with `Authorization: Bearer
 {EVA_APP_KEY}`:
 
@@ -326,9 +313,9 @@ routine" banner — write it for a human.
 
 ## 6. Quick handling checklist for Eva
 
-1. Branch on `event_type`.
+1. Branch on `kind`.
 2. Dedupe on the kind's natural key (`log_id`; `streak_days`+`log_id`; `from_version`+`to_version`).
-3. Order by `occurred_at`; for `workout_logged`, upsert by `log_id`.
+3. Process items in `seq` order; for `workout_logged`, upsert by `log_id`.
 4. Update the adherence/recovery model; weight `joint_pain` heavily (binding constraint).
 5. On `routine_reverted`, suppress the rejected change and learn from it.
 6. When unsure of current state (missed events, etc.), reconcile via `GET /api/state` before pushing

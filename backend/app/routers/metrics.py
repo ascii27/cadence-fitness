@@ -1,6 +1,6 @@
 """Health metrics endpoints: every daily Apple Health reading the app imports.
 
-Nothing here is sent to Jester/Eva.
+Nothing here is sent to Eva.
 """
 from __future__ import annotations
 

@@ -108,17 +108,18 @@ def ensure_indexes(eng=None) -> None:
             conn.execute(text(ddl))
 
 
-_OUTBOX_COLUMNS = (
-    "outbox_id, user_id, event_type, payload, status, created_at, "
-    "sent_at, attempts, next_attempt_at, last_error"
-)
+# Delivery-state columns from when Cadence pushed events to Jester (removed in ASC-78).
+_OUTBOX_DROPPED = {"status", "sent_at", "attempts", "next_attempt_at", "last_error"}
 
 
-def ensure_outbox_seq(eng=None) -> None:
-    """Give `outbox_events` an autoincrement `seq` (the Eva feed cursor). Idempotent.
+def ensure_outbox_schema(eng=None) -> None:
+    """Bring `outbox_events` to the model's shape. Idempotent.
 
-    SQLite can't add an autoincrement column with ALTER, so the table is
-    rebuilt from the model: rename, create, copy in creation order, drop.
+    Two legacy shapes are rebuilt: no autoincrement `seq` (the Eva feed cursor,
+    ASC-74) and the Jester delivery columns (ASC-78). SQLite can't add an
+    autoincrement column with ALTER, so the table is rebuilt from the model:
+    rename, create, copy, drop. Existing `seq` values are kept so hermes' saved
+    cursor stays valid; without them, rows are numbered in creation order.
     Must run after `ensure_columns` (the copy needs `user_id`).
     """
     eng = eng or engine
@@ -130,19 +131,39 @@ def ensure_outbox_seq(eng=None) -> None:
         if not _table_exists(conn, "outbox_events"):
             return
         cols = {row[1] for row in conn.execute(text("PRAGMA table_info(outbox_events)"))}
-        if "seq" in cols:
+        if "seq" in cols and not (cols & _OUTBOX_DROPPED):
             return
+        high_water = None
+        if "seq" in cols and _table_exists(conn, "sqlite_sequence"):
+            high_water = conn.execute(
+                text("SELECT seq FROM sqlite_sequence WHERE name = 'outbox_events'")
+            ).scalar()
         conn.execute(text("ALTER TABLE outbox_events RENAME TO outbox_events_old"))
         # Indexes follow the renamed table; drop them so the new table can reuse the names.
         for row in conn.execute(text("PRAGMA index_list(outbox_events_old)")).all():
             if not row[1].startswith("sqlite_autoindex"):
                 conn.execute(text(f'DROP INDEX "{row[1]}"'))
         OutboxEvent.__table__.create(conn)
+        keep = ", ".join(c.name for c in OutboxEvent.__table__.columns if c.name in cols)
+        order = "seq" if "seq" in cols else "created_at, rowid"
         conn.execute(text(
-            f"INSERT INTO outbox_events ({_OUTBOX_COLUMNS}) "
-            f"SELECT {_OUTBOX_COLUMNS} FROM outbox_events_old ORDER BY created_at, rowid"
+            f"INSERT INTO outbox_events ({keep}) SELECT {keep} FROM outbox_events_old ORDER BY {order}"
         ))
         conn.execute(text("DROP TABLE outbox_events_old"))
+        # Keep the AUTOINCREMENT high-water mark: rows deleted from the top (e.g. a
+        # removed user) must not have their seq handed out again.
+        if high_water is not None:
+            conn.execute(
+                text("UPDATE sqlite_sequence SET seq = MAX(seq, :hw) WHERE name = 'outbox_events'"),
+                {"hw": high_water},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO sqlite_sequence (name, seq) SELECT 'outbox_events', :hw "
+                    "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'outbox_events')"
+                ),
+                {"hw": high_water},
+            )
 
 
 def migrate(eng=None) -> None:
@@ -154,7 +175,7 @@ def migrate(eng=None) -> None:
     eng = eng or engine
     create_all(eng)
     ensure_columns(eng)
-    ensure_outbox_seq(eng)
+    ensure_outbox_schema(eng)
     ensure_indexes(eng)
 
 
