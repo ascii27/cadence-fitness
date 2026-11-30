@@ -135,6 +135,15 @@ export default function AddFoodScreen() {
                   </Pressable>
                 ))
               ))}
+            {(tab === "meals" ? !!meals.data?.length : tab === "mine" ? !!custom.data?.length : false) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push({ pathname: "/food/manage", params: { tab } })}
+                className="min-h-[44px] justify-center pt-2"
+              >
+                <Text className="text-sm text-ember">{tab === "meals" ? "Edit or delete saved meals ›" : "Edit or delete my foods ›"}</Text>
+              </Pressable>
+            )}
             {(recent.isError || meals.isError || custom.isError) && <ErrorText>Couldn&apos;t load. Check your connection.</ErrorText>}
             {log.isError && <ErrorText>{log.error.message}</ErrorText>}
           </View>

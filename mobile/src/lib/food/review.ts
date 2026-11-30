@@ -6,7 +6,7 @@
  */
 import { newId } from "./ids";
 import { defaultAmount, scaleNutrients, sumNutrients } from "./nutrition";
-import type { EntrySource, FoodEntryInput, FoodItem, Meal, MealEstimate, Nutrients, SavedMealItem, UnitType } from "./types";
+import type { EntrySource, FoodEntryInput, FoodItem, Meal, MealEstimate, Nutrients, SavedMeal, SavedMealItem, UnitType } from "./types";
 
 export interface ReviewLine {
   key: string;
@@ -138,4 +138,41 @@ export async function finishPhotoMeal(
   if (photoUri) await deps.uploadPhoto(meal.id, photoUri);
   if (photoUri) deps.deleteLocal(photoUri);
   return { mealId: meal.id };
+}
+
+// ---- Editing a saved meal (ASC-85) ----
+/** A saved meal's items as editable lines: each item's own portion is its basis. */
+export function linesFromSavedMeal(meal: SavedMeal): ReviewLine[] {
+  return meal.items.map((i) => {
+    const hasQty = i.quantity != null && i.quantity > 0;
+    return {
+      key: newId("ln"),
+      name: i.name,
+      // An item saved without an amount (e.g. a quick add) is edited as a count of 1.
+      unit_type: hasQty ? i.unit_type : "count",
+      quantity: hasQty ? i.quantity! : 1,
+      serving_description: i.serving_description,
+      per: {
+        calories: i.calories, protein_g: i.protein_g ?? null, carbs_g: i.carbs_g ?? null, fat_g: i.fat_g ?? null,
+        sugar_g: i.sugar_g ?? null, fiber_g: i.fiber_g ?? null, sodium_mg: i.sodium_mg ?? null,
+      },
+      basis: hasQty ? i.quantity! : 1,
+      confidence: null,
+      source: "manual",
+      food_ref: i.food_ref ?? null,
+    };
+  });
+}
+
+/** Lines back to saved-meal items (lines with no amount are dropped). */
+export function savedItemsFromLines(lines: ReviewLine[]): SavedMealItem[] {
+  return savedMealItems(entriesFromLines(lines, "snack", "1970-01-01"));
+}
+
+/** Every word of `q` appears in one of the fields (case-insensitive). Blank matches everything. */
+export function matchesQuery(q: string, ...fields: (string | null | undefined)[]): boolean {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fields.filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
 }

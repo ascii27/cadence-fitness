@@ -44,7 +44,7 @@ describe("serving math", () => {
 
   it("saved meal copies are independent entries with fresh ids", () => {
     const meal: SavedMeal = {
-      id: "m1", name: "Usual", has_photo: false, created_at: "", totals: {} as never,
+      id: "m1", name: "Usual", has_photo: false, created_at: "", updated_at: "", totals: {} as never,
       items: [{ name: "Natto", unit_type: "count", quantity: 1, serving_description: "1 pack", calories: 90 }],
     };
     const [a] = entriesFromSavedMeal(meal, "dinner", "2026-11-29");

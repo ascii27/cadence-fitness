@@ -1,5 +1,5 @@
-import { entriesFromLines, finishPhotoMeal, lineFromItem, lineNutrients, linesFromEstimate, removeLine, reviewTotals, setQuantity } from "@/lib/food/review";
-import type { MealEstimate } from "@/lib/food/types";
+import { entriesFromLines, finishPhotoMeal, lineFromItem, lineNutrients, linesFromEstimate, linesFromSavedMeal, matchesQuery, removeLine, reviewTotals, savedItemsFromLines, setQuantity } from "@/lib/food/review";
+import type { MealEstimate, SavedMeal } from "@/lib/food/types";
 import { downscaleSize } from "@/lib/food/photo";
 
 jest.mock("expo-image-manipulator", () => ({ ImageManipulator: {}, SaveFormat: { JPEG: "jpeg" } }));
@@ -91,5 +91,45 @@ describe("photo downscale", () => {
     expect(downscaleSize(4032, 3024)).toEqual({ width: 1568 });
     expect(downscaleSize(3024, 4032)).toEqual({ height: 1568 });
     expect(downscaleSize(1200, 900)).toBeNull();
+  });
+});
+
+describe("saved meal editing (ASC-85)", () => {
+  const meal: SavedMeal = {
+    id: "m1", name: "Teishoku", has_photo: true, created_at: "", updated_at: "", totals: {} as never,
+    items: [
+      { name: "Rice", unit_type: "mass", quantity: 150, serving_description: "1 bowl", calories: 250, carbs_g: 55, food_ref: "catalog:7" },
+      { name: "Quick add", unit_type: "count", quantity: null, serving_description: null, calories: 120 },
+    ],
+  };
+
+  it("round-trips unchanged items", () => {
+    const items = savedItemsFromLines(linesFromSavedMeal(meal));
+    expect(items).toEqual([
+      expect.objectContaining({ name: "Rice", unit_type: "mass", quantity: 150, serving_description: "1 bowl", calories: 250, carbs_g: 55, food_ref: "catalog:7" }),
+      expect.objectContaining({ name: "Quick add", unit_type: "count", quantity: 1, calories: 120 }),
+    ]);
+  });
+
+  it("changing a portion rescales the item and drops its serving label", () => {
+    let lines = linesFromSavedMeal(meal);
+    lines = setQuantity(lines, lines[0].key, 300);
+    const [rice] = savedItemsFromLines(lines);
+    expect(rice).toMatchObject({ quantity: 300, calories: 500, carbs_g: 110, serving_description: null });
+  });
+
+  it("removed and zero-amount lines are not saved; added foods are", () => {
+    let lines = linesFromSavedMeal(meal);
+    lines = removeLine(lines, lines[1].key);
+    lines = setQuantity(lines, lines[0].key, 0);
+    lines = [...lines, lineFromItem({ kind: "custom", ref: "custom:9", name: "Natto", unit_type: "count", basis_quantity: 1, calories: 90 })];
+    expect(savedItemsFromLines(lines).map((i) => [i.name, i.calories, i.food_ref])).toEqual([["Natto", 90, "custom:9"]]);
+  });
+
+  it("matches every word against any field, ignoring case", () => {
+    expect(matchesQuery("", "anything")).toBe(true);
+    expect(matchesQuery("curry NIGHT", "Curry night", "Katsu")).toBe(true);
+    expect(matchesQuery("natto", "Usual breakfast", "Natto", null)).toBe(true);
+    expect(matchesQuery("natto pizza", "Usual breakfast", "Natto")).toBe(false);
   });
 });

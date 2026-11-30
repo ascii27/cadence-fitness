@@ -208,6 +208,11 @@ class SavedMealIn(BaseModel):
     items: list[SavedMealItemIn] = Field(min_length=1, max_length=50)
 
 
+class SavedMealPatch(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    items: Optional[list[SavedMealItemIn]] = Field(default=None, min_length=1, max_length=50)
+
+
 class SavedMealItemOut(Nutrients):
     model_config = ConfigDict(from_attributes=True)
 
@@ -226,6 +231,7 @@ class SavedMealOut(BaseModel):
     items: list[SavedMealItemOut]
     totals: Totals
     created_at: datetime
+    updated_at: datetime
 
 
 class MealLogIn(BaseModel):

@@ -1,6 +1,6 @@
 /** Food log UI pieces (ASC-62): day summary, meal sections, search list, form fields. */
 import { router } from "expo-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
 
 import { Card, ErrorText, Eyebrow, Skeleton } from "@/components/ui";
@@ -8,9 +8,10 @@ import { authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { setDraft } from "@/lib/food/draft";
 import { mealPhotoUrl, searchable, useFoodDay, useFoodSearch } from "@/lib/food/queries";
+import { lineNutrients, type ReviewLine } from "@/lib/food/review";
 import type { FoodDay, FoodEntry, FoodItem, Meal, SavedMeal, Totals } from "@/lib/food/types";
 import { MEAL_LABEL, MEALS } from "@/lib/food/types";
-import { formatAmount, formatBasis } from "@/lib/food/units";
+import { amountUnit, formatAmount, formatBasis, fromDisplayAmount, toDisplayAmount } from "@/lib/food/units";
 import { alpha, COLORS } from "@/lib/format";
 import type { FoodUnits } from "@/lib/types";
 
@@ -279,8 +280,53 @@ export function MealPhoto({ meal, size = 48 }: { meal: SavedMeal; size?: number 
   return (
     <Image
       accessibilityIgnoresInvertColors
-      source={{ uri: mealPhotoUrl(meal.id), headers: authHeaders() }}
+      source={{ uri: mealPhotoUrl(meal), headers: authHeaders() }}
       style={{ width: size, height: size, borderRadius: 8, backgroundColor: COLORS.surface2 }}
     />
+  );
+}
+
+// ---- Editable lines (photo review, saved-meal edit) ----
+/** One editable line: name, portion (rescales nutrients) and remove. `origin` shows Estimate / Added. */
+export function LineEditor({
+  line, units, onQty, onRemove, origin = true,
+}: { line: ReviewLine; units: FoodUnits; onQty: (q: number) => void; onRemove: () => void; origin?: boolean }) {
+  const unit = amountUnit(line.unit_type, units);
+  const [text, setText] = useState(String(toDisplayAmount(line.quantity, line.unit_type, units)));
+  const n = lineNutrients(line);
+  return (
+    <View className="gap-2 border-b border-line py-3">
+      <View className="flex-row items-start justify-between gap-2">
+        <View className="flex-1">
+          <Text className="text-base text-text">{line.name}</Text>
+          <View className="mt-1 flex-row items-center gap-2">
+            {origin && (line.source === "photo_estimate" ? <EstimateBadge confidence={line.confidence} /> : <Text className="text-[10px] uppercase tracking-widest text-faint">Added</Text>)}
+            {line.serving_description && line.quantity === line.basis ? <Text className="text-xs text-faint">{line.serving_description}</Text> : null}
+          </View>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${line.name}`} onPress={onRemove} className="h-9 w-9 items-center justify-center rounded-full bg-surface-2">
+          <Text className="text-muted">✕</Text>
+        </Pressable>
+      </View>
+      <View className="flex-row items-center gap-3">
+        <View className="flex-row items-center rounded-xl border border-line bg-surface-2">
+          <TextInput
+            accessibilityLabel={`${line.name} amount`}
+            keyboardType="decimal-pad"
+            value={text}
+            onChangeText={(t) => {
+              setText(t);
+              const v = parseNum(t);
+              if (v != null && v >= 0) onQty(fromDisplayAmount(v, line.unit_type, units));
+            }}
+            className="min-h-[44px] w-24 px-3 font-mono text-base text-text"
+          />
+          <Text className="pr-3 text-sm text-faint">{unit ?? "×"}</Text>
+        </View>
+        <Text className="flex-1 text-right font-mono text-sm text-muted">
+          {kcal(n.calories)} kcal · P {Math.round(n.protein_g ?? 0)} · C {Math.round(n.carbs_g ?? 0)} · F {Math.round(n.fat_g ?? 0)}
+        </Text>
+      </View>
+    </View>
   );
 }

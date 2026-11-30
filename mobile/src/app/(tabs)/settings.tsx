@@ -158,6 +158,12 @@ export default function SettingsScreen() {
             <Text className="text-ember">›</Text>
           </Pressable>
         </Link>
+        <Link href="/food/manage" asChild>
+          <Pressable className="flex-row items-center justify-between py-1">
+            <Text className="text-base text-text">Saved meals & my foods</Text>
+            <Text className="text-ember">›</Text>
+          </Pressable>
+        </Link>
         <Link href="/food/sources" asChild>
           <Pressable className="flex-row items-center justify-between py-1">
             <Text className="text-base text-text">Food data sources</Text>
