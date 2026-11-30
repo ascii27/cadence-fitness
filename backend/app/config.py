@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     # Eva inbound. No default: unset closes every Eva route (503).
     eva_app_key: str = ""
 
+    # Food log (ASC-62)
+    # Photo + label estimates (Anthropic vision). Unset key → estimate returns 503.
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    # Estimate calls allowed per user per day (each one costs money).
+    food_estimate_daily_limit: int = 30
+    # Saved-meal photos, one folder per user. Keep it OUTSIDE ~/cadence on the
+    # VM: deploy.sh rsyncs that folder with --delete.
+    food_photo_dir: str = "./meal_photos"
+
     @property
     def allowed_email_set(self) -> set[str]:
         return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}

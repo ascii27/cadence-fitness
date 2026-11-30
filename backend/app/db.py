@@ -47,7 +47,15 @@ _ADDED_COLUMNS = {
     "health_entries": {"user_id": _USER_FK, "field_sources": "JSON"},
     "outbox_events": {"user_id": _USER_FK},
     "goals": {"user_id": _USER_FK},
-    "users": {"step_goal": "INTEGER DEFAULT 10000"},
+    "users": {
+        "step_goal": "INTEGER DEFAULT 10000",
+        "units_food": "VARCHAR DEFAULT 'metric'",
+        "workout_calories_adjust_target": "BOOLEAN DEFAULT 0",
+        "height_cm": "FLOAT",
+        "birth_date": "VARCHAR",
+        "sex": "VARCHAR",
+        "goal_weight_kg": "FLOAT",
+    },
 }
 
 # Indexes that create_all makes for fresh tables but an existing table lacks.
@@ -166,6 +174,22 @@ def ensure_outbox_schema(eng=None) -> None:
             )
 
 
+# Full-text index over catalog foods (rowid = foods.id). External-content, so the
+# import script rebuilds it after loading: INSERT INTO foods_fts(foods_fts) VALUES('rebuild').
+FOODS_FTS_DDL = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5("
+    "name, brand, content='foods', content_rowid='id', tokenize='unicode61 remove_diacritics 2')"
+)
+
+
+def ensure_food_fts(eng=None) -> None:
+    eng = eng or engine
+    if eng.dialect.name != "sqlite":
+        return
+    with eng.begin() as conn:
+        conn.execute(text(FOODS_FTS_DDL))
+
+
 def migrate(eng=None) -> None:
     """Bring any DB (fresh or single-user Phase 1) to the current schema.
 
@@ -177,6 +201,7 @@ def migrate(eng=None) -> None:
     ensure_columns(eng)
     ensure_outbox_schema(eng)
     ensure_indexes(eng)
+    ensure_food_fts(eng)
 
 
 def get_db() -> Iterator[Session]:

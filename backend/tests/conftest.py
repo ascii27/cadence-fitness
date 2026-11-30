@@ -14,11 +14,16 @@ os.environ["APPLE_BUNDLE_ID"] = "com.ascii27.cadence"
 os.environ["EVA_APP_KEY"] = "test-eva-key"
 os.environ["SESSION_SECRET"] = "test-secret"
 os.environ["ENV"] = "dev"
+os.environ["FOOD_PHOTO_DIR"] = f"{_TMPDIR}/meal_photos"
+os.environ["ANTHROPIC_API_KEY"] = "test-anthropic-key"
+os.environ["FOOD_ESTIMATE_DAILY_LIMIT"] = "3"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.db import Base, SessionLocal, create_all, engine  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from app.db import Base, SessionLocal, create_all, engine, ensure_food_fts  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.seed import ensure_seed  # noqa: E402
 
@@ -29,7 +34,10 @@ EVA_KEY = "test-eva-key"
 def fresh_db():
     """Reset schema + seed before each test for isolation."""
     Base.metadata.drop_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS foods_fts"))
     create_all()
+    ensure_food_fts()
     db = SessionLocal()
     try:
         ensure_seed(db)

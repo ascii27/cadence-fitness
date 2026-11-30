@@ -236,6 +236,12 @@ class UserOut(BaseModel):
     onboarded: bool = False
     eva_coached: bool = False
     step_goal: int = 10000
+    units_food: Literal["metric", "imperial"] = "metric"
+    workout_calories_adjust_target: bool = False
+    height_cm: Optional[float] = None
+    birth_date: Optional[str] = None
+    sex: Optional[Literal["female", "male"]] = None
+    goal_weight_kg: Optional[float] = None
 
     @classmethod
     def from_user(cls, user) -> "UserOut":
@@ -249,6 +255,12 @@ class UserOut(BaseModel):
             onboarded=user.onboarded_at is not None,
             eva_coached=bool(user.eva_coached),
             step_goal=user.step_goal if user.step_goal is not None else 10000,
+            units_food=user.units_food or "metric",
+            workout_calories_adjust_target=bool(user.workout_calories_adjust_target),
+            height_cm=user.height_cm,
+            birth_date=user.birth_date,
+            sex=user.sex,
+            goal_weight_kg=user.goal_weight_kg,
         )
 
 
@@ -276,6 +288,13 @@ class ProfilePatchIn(BaseModel):
     units_distance: Optional[Literal["km", "mi"]] = None
     timezone: Optional[str] = None
     step_goal: Optional[int] = Field(default=None, ge=0, le=100000)  # 0 = off
+    units_food: Optional[Literal["metric", "imperial"]] = None
+    workout_calories_adjust_target: Optional[bool] = None
+    # Body profile for the suggested calorie target; null clears.
+    height_cm: Optional[float] = Field(default=None, gt=50, lt=280)
+    birth_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sex: Optional[Literal["female", "male"]] = None
+    goal_weight_kg: Optional[float] = Field(default=None, gt=20, lt=400)
 
 
 class OnboardingConstraints(BaseModel):

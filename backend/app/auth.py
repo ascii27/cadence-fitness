@@ -244,3 +244,19 @@ async def logout(request: Request, db: Session = Depends(get_db)):
     if "session" in request.scope:
         request.session.clear()
     return JSONResponse({"ok": True})
+
+
+def acting_user(
+    request: Request,
+    user_id: str | None = Query(default=None, description="Eva only: target user; defaults to the owner"),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    """The signed-in user, or — with the Eva key — the coached user Eva acts on.
+
+    Used by endpoints both the app and Eva call (the food log). A user token
+    ignores `user_id`: a user only ever acts on their own data.
+    """
+    if _is_eva(_bearer(request), settings):
+        return eva_target_user(True, user_id, db)
+    return require_user(request, db, settings)

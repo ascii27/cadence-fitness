@@ -26,6 +26,7 @@ rsync -az --delete \
   --exclude '.pytest_cache' \
   --exclude 'cadence.db' \
   --exclude '.env' \
+  --exclude 'meal_photos' \
   "$ROOT/backend/" "$VM:$REMOTE_DIR/"
 
 echo "==> Installing systemd unit (if changed) and restarting"
