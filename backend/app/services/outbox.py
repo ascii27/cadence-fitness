@@ -116,6 +116,7 @@ def food_logged_payload(entry) -> dict:
         "confidence": entry.confidence,
         "dismissed": entry.dismissed_at is not None,
         "notes": entry.notes,
+        "planned_meal_id": entry.planned_meal_id,
     }
 
 

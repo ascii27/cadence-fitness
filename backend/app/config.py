@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     # VM: deploy.sh rsyncs that folder with --delete.
     food_photo_dir: str = "./meal_photos"
 
+    # Eva wallboard meal plan (ASC-89). Cadence reads GET {board_url}/api/cadence/plan
+    # with the board's read-only CADENCE_TOKEN. Unset token → the food log shows no plan.
+    board_url: str = "https://eva-board.exe.xyz"
+    board_cadence_token: str = ""
+
     @property
     def allowed_email_set(self) -> set[str]:
         return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}

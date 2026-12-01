@@ -322,6 +322,7 @@ edited, dismissed, or copied in from a saved meal (one event per item). Each eve
     "confidence": 0.7,
     "dismissed": false,
     "notes": null,
+    "planned_meal_id": null,
     "user_id": "3b0d…"
   }
 }
@@ -332,7 +333,8 @@ edited, dismissed, or copied in from a saved meal (one event per item). Each eve
 | `local_date` | the user's calendar day the food counts toward; use it for daily totals |
 | `meal` | `breakfast \| lunch \| dinner \| snack` |
 | nutrients | grams, except `sodium_mg`; `calories` is kcal. Any nutrient may be `null` (unknown, not zero) |
-| `source`, `confidence` | how it was entered: `manual \| quick_add \| database \| photo_estimate \| label_scan \| eva_voice \| eva_photo \| healthkit`. Estimates carry a 0–1 `confidence` |
+| `source`, `confidence` | how it was entered: `manual \| quick_add \| database \| photo_estimate \| label_scan \| eva_voice \| eva_photo \| healthkit \| meal_plan`. Estimates carry a 0–1 `confidence` |
+| `planned_meal_id` | the wallboard plan's `meal_id` when logged from the meal plan (ASC-89): with `source = meal_plan` it was eaten as planned; with any other source the planned meal was swapped for this. `null` otherwise |
 | `dismissed` | `true` → the user marked it as not eaten (or as a duplicate of an Apple Health import): leave it out of totals but keep the row |
 
 `source = healthkit` entries (ASC-86) were logged in another app (e.g. MyFitnessPal) and imported

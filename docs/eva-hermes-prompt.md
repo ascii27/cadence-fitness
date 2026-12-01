@@ -162,6 +162,11 @@ user tells you something, write it to Cadence through these endpoints (never to 
 
 6) Food log — POST /api/food/entries, PATCH/DELETE /api/food/entries/{id}, GET /api/food/day?date=,
    GET /api/food/search?q=, GET /api/food/goals. Prefer search results over guessed numbers.
+   Goals are a daily calorie goal plus a PFC split (protein_pct, fat_pct, carbs_pct: whole percents
+   of calories adding up to 100); there are no gram goals. The user sets them in Cadence, and the
+   wallboard's meal planner reads `current` from GET /api/food/goals. Food eaten is tracked only in
+   Cadence; the wallboard only plans. An entry with `planned_meal_id` came from the wallboard plan:
+   `source: meal_plan` means eaten as planned, any other source means the planned meal was swapped.
 
 Privacy: health data is private. In a shared room, confirm what you logged without speaking numbers
 (weight, blood pressure, calories) aloud unless the user asked for them.

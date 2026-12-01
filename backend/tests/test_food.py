@@ -136,11 +136,14 @@ def test_dismiss_flag(user_client):
 
 # ---- Goals and workout adjustment ----
 def test_goal_selection_by_date(user_client):
-    user_client.put("/api/food/goals", json={"effective_from": "2026-11-01", "calories": 2200, "protein_g": 120})
-    user_client.put("/api/food/goals", json={"effective_from": "2026-11-20", "calories": 1900, "protein_g": 140})
+    user_client.put("/api/food/goals", json={"effective_from": "2026-11-01", "calories": 2200,
+                                              "protein_pct": 30, "fat_pct": 30, "carbs_pct": 40})
+    user_client.put("/api/food/goals", json={"effective_from": "2026-11-20", "calories": 1900,
+                                              "protein_pct": 36, "fat_pct": 28, "carbs_pct": 36})
     assert user_client.get("/api/food/day?date=2026-10-31").json()["goal"] is None
     assert user_client.get("/api/food/day?date=2026-11-10").json()["goal"]["calories"] == 2200
-    assert user_client.get("/api/food/day?date=2026-11-20").json()["goal"]["calories"] == 1900
+    assert user_client.get("/api/food/day?date=2026-11-20").json()["goal"] == {
+        "effective_from": "2026-11-20", "calories": 1900, "protein_pct": 36, "fat_pct": 28, "carbs_pct": 36}
     # Same effective date replaces, not duplicates.
     user_client.put("/api/food/goals", json={"effective_from": "2026-11-20", "calories": 1800})
     goals = user_client.get("/api/food/goals").json()
@@ -150,6 +153,33 @@ def test_goal_selection_by_date(user_client):
     day = user_client.get("/api/food/day?date=2026-11-25").json()
     assert day["target_calories"] == 1800 and day["remaining_calories"] == 1300
     assert user_client.put("/api/food/goals", json={"calories": 100}).status_code == 422
+
+
+def test_goal_split_must_be_whole_and_add_up(user_client):
+    ok = {"calories": 2200, "protein_pct": 36, "fat_pct": 28, "carbs_pct": 36}
+    r = user_client.put("/api/food/goals", json=ok)
+    assert r.status_code == 200
+    # Exactly the shape the Eva board reads (ASC-90): no gram goals anywhere.
+    assert set(r.json()["current"]) == {"effective_from", "calories", "protein_pct", "fat_pct", "carbs_pct"}
+    for bad in (
+        {**ok, "carbs_pct": 35},           # adds up to 99
+        {**ok, "carbs_pct": None},         # partial split
+        {"calories": 2000, "protein_pct": 100.5, "fat_pct": 0, "carbs_pct": 0},
+        {**ok, "protein_pct": -1, "carbs_pct": 73},
+    ):
+        assert user_client.put("/api/food/goals", json=bad).status_code == 422, bad
+    # Calories alone is fine (no macro goal), and gram fields are ignored.
+    r = user_client.put("/api/food/goals", json={"calories": 1800, "protein_g": 150})
+    assert r.json()["current"]["calories"] == 1800 and r.json()["current"]["protein_pct"] is None
+
+
+def test_board_reads_goals_with_eva_key(client, owner_id, eva_headers):
+    owner = make_user_client(fresh=False)
+    owner.put("/api/food/goals", json={"calories": 2200, "protein_pct": 36, "fat_pct": 28, "carbs_pct": 36})
+    r = client.get(f"/api/food/goals?user_id={owner_id}", headers=eva_headers)
+    assert r.status_code == 200
+    cur = r.json()["current"]
+    assert (cur["calories"], cur["protein_pct"], cur["fat_pct"], cur["carbs_pct"]) == (2200, 36, 28, 36)
 
 
 def _log_workout(user_id: str, day: str, kcal: int):

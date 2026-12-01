@@ -4,13 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Meal = Literal["breakfast", "lunch", "dinner", "snack"]
 MEALS: tuple[str, ...] = ("breakfast", "lunch", "dinner", "snack")
 UnitType = Literal["mass", "volume", "count"]
 EntrySource = Literal[
-    "manual", "quick_add", "database", "photo_estimate", "label_scan", "eva_voice", "eva_photo", "healthkit"
+    "manual", "quick_add", "database", "photo_estimate", "label_scan", "eva_voice", "eva_photo", "healthkit",
+    "meal_plan",
 ]
 ISO_DATE = r"^\d{4}-\d{2}-\d{2}$"
 
@@ -56,6 +57,8 @@ class FoodEntryIn(Nutrients):
     food_ref: Optional[str] = Field(default=None, max_length=80)
     external_id: Optional[str] = Field(default=None, max_length=200)
     notes: Optional[str] = Field(default=None, max_length=2000)
+    # The board's meal_id when logged from the meal plan, as planned or as a swap.
+    planned_meal_id: Optional[str] = Field(default=None, max_length=200)
 
 
 class FoodEntryPatch(Nutrients):
@@ -87,6 +90,7 @@ class FoodEntryOut(Nutrients):
     dismissed_at: Optional[datetime] = None
     edited_at: Optional[datetime] = None
     notes: Optional[str] = None
+    planned_meal_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     deleted_at: Optional[datetime] = None
@@ -126,12 +130,29 @@ class EntriesFeedOut(BaseModel):
 
 
 # ---- Goals ----
+_pct = Field(default=None, ge=0, le=100)
+
+
 class NutritionGoalIn(BaseModel):
+    """A calorie goal plus a PFC split in whole percents of calories (ASC-89).
+    Send all three percents (adding up to 100) or none."""
+
     effective_from: Optional[str] = Field(default=None, pattern=ISO_DATE)  # default: today
     calories: Optional[int] = Field(default=None, ge=500, le=10000)
-    protein_g: Optional[float] = Field(default=None, ge=0, le=1000)
-    carbs_g: Optional[float] = Field(default=None, ge=0, le=2000)
-    fat_g: Optional[float] = Field(default=None, ge=0, le=1000)
+    protein_pct: Optional[int] = _pct
+    fat_pct: Optional[int] = _pct
+    carbs_pct: Optional[int] = _pct
+
+    @model_validator(mode="after")
+    def _split_adds_up(self):
+        split = (self.protein_pct, self.fat_pct, self.carbs_pct)
+        if all(v is None for v in split):
+            return self
+        if any(v is None for v in split):
+            raise ValueError("Set protein, fat and carbs percents together")
+        if sum(split) != 100:
+            raise ValueError("Protein, fat and carbs percents must add up to 100")
+        return self
 
 
 class NutritionGoalOut(BaseModel):
@@ -139,14 +160,46 @@ class NutritionGoalOut(BaseModel):
 
     effective_from: str
     calories: Optional[int] = None
-    protein_g: Optional[float] = None
-    carbs_g: Optional[float] = None
-    fat_g: Optional[float] = None
+    protein_pct: Optional[int] = None
+    fat_pct: Optional[int] = None
+    carbs_pct: Optional[int] = None
 
 
 class GoalsOut(BaseModel):
     current: Optional[NutritionGoalOut] = None
     history: list[NutritionGoalOut] = Field(default_factory=list)
+
+
+# ---- Meal plan from the Eva board (ASC-89) ----
+PlanSlot = Literal["breakfast", "lunch", "dinner"]
+PLAN_SLOTS: tuple[str, ...] = ("breakfast", "lunch", "dinner")
+
+
+class PlannedNutrition(BaseModel):
+    """For the planned portion (per serving × servings), so it can be logged as is."""
+
+    calories: float = Field(ge=0)
+    protein_g: Optional[float] = Field(default=None, ge=0)
+    fat_g: Optional[float] = Field(default=None, ge=0)
+    carbs_g: Optional[float] = Field(default=None, ge=0)
+
+
+class PlannedMeal(BaseModel):
+    meal_id: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=200)
+    servings: float = Field(default=1, gt=0)
+    # null while hermes is still estimating the meal.
+    nutrition: Optional[PlannedNutrition] = None
+    image_url: Optional[str] = None
+
+
+class PlanOut(BaseModel):
+    date: str
+    # ok: the board answered · off: no board token configured · unavailable: the board failed.
+    status: Literal["ok", "off", "unavailable"]
+    slots: dict[str, list[PlannedMeal]] = Field(default_factory=lambda: {s: [] for s in PLAN_SLOTS})
+    # Snacks are an allowance, never planned.
+    snack_allowance_kcal: Optional[float] = None
 
 
 # ---- Day view ----

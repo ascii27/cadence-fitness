@@ -3,12 +3,15 @@ import { newId } from "./ids";
 import type {
   CustomFoodInput,
   EntrySource,
+  FoodEntry,
   FoodEntryInput,
   FoodItem,
   LabelEstimate,
   Meal,
   NutrientKey,
   Nutrients,
+  NutritionGoal,
+  PlannedMeal,
   SavedMeal,
   Totals,
 } from "./types";
@@ -146,6 +149,8 @@ export interface Suggestion {
   protein_g: number;
   fat_g: number;
   carbs_g: number;
+  /** The same macros as a PFC split of their energy, for the goal. */
+  split: MacroSplit;
 }
 
 /** Whole years between a YYYY-MM-DD birth date and `today`. */
@@ -184,7 +189,102 @@ export function suggestTarget(p: BodyProfile): Suggestion {
     protein_g,
     fat_g,
     carbs_g,
+    split: splitFromGrams(protein_g, fat_g, carbs_g) ?? { protein_pct: 30, fat_pct: 25, carbs_pct: 45 },
   };
+}
+
+// ---- Goal split (ASC-89): calories + protein/fat/carbs as whole percents adding up to 100 ----
+export const KCAL_PER_G = { protein: 4, fat: 9, carbs: 4 } as const;
+
+export interface MacroSplit {
+  protein_pct: number;
+  fat_pct: number;
+  carbs_pct: number;
+}
+
+/** Grams as a whole-percent split of their energy, rounded so the three add up to 100
+ * (largest remainder; same as the server's gram-goal migration). */
+export function splitFromGrams(protein_g: number, fat_g: number, carbs_g: number): MacroSplit | null {
+  const kcal = [protein_g * KCAL_PER_G.protein, fat_g * KCAL_PER_G.fat, carbs_g * KCAL_PER_G.carbs];
+  const total = kcal[0] + kcal[1] + kcal[2];
+  if (!(total > 0)) return null;
+  const exact = kcal.map((k) => (k * 100) / total);
+  const pct = exact.map(Math.floor);
+  const order = [0, 1, 2].sort((a, b) => exact[b] - pct[b] - (exact[a] - pct[a]));
+  for (const i of order.slice(0, 100 - (pct[0] + pct[1] + pct[2]))) pct[i] += 1;
+  return { protein_pct: pct[0], fat_pct: pct[1], carbs_pct: pct[2] };
+}
+
+/** Why a split can't be saved, or null if it can. All empty = no macro goal. */
+export function splitError(p: number | null, f: number | null, c: number | null): string | null {
+  const vals = [p, f, c];
+  if (vals.every((v) => v == null)) return null;
+  if (vals.some((v) => v == null)) return "Set protein, fat and carbs together.";
+  if (vals.some((v) => !Number.isInteger(v) || v! < 0 || v! > 100)) return "Use whole percents from 0 to 100.";
+  const sum = p! + f! + c!;
+  return sum === 100 ? null : `Adds up to ${sum}%. Make it 100%.`;
+}
+
+/** Daily grams implied by a goal (calories × percent ÷ kcal per gram), for showing grams against it. */
+export function goalGrams(goal: Pick<NutritionGoal, "calories" | "protein_pct" | "fat_pct" | "carbs_pct"> | null | undefined) {
+  if (!goal || goal.calories == null || goal.protein_pct == null || goal.fat_pct == null || goal.carbs_pct == null) return null;
+  const g = (pct: number, per: number) => Math.round((goal.calories! * pct) / 100 / per);
+  return {
+    protein_g: g(goal.protein_pct, KCAL_PER_G.protein),
+    fat_g: g(goal.fat_pct, KCAL_PER_G.fat),
+    carbs_g: g(goal.carbs_pct, KCAL_PER_G.carbs),
+  };
+}
+
+// ---- Planned meals from the Eva wallboard (ASC-89) ----
+export function describeServings(servings: number): string {
+  const n = Math.round(servings * 100) / 100;
+  return n === 1 ? "1 serving" : `${n} servings`;
+}
+
+/** Log a planned meal as is: the plan's nutrition is already for the planned portion. */
+export function entryFromPlanned(p: PlannedMeal, meal: Meal, date: string): FoodEntryInput {
+  if (!p.nutrition) throw new Error("This meal's nutrition is still being estimated");
+  return {
+    id: newId(),
+    local_date: date,
+    meal,
+    name: p.name,
+    unit_type: "count",
+    quantity: p.servings,
+    serving_description: describeServings(p.servings),
+    calories: Math.round(p.nutrition.calories),
+    protein_g: p.nutrition.protein_g ?? null,
+    fat_g: p.nutrition.fat_g ?? null,
+    carbs_g: p.nutrition.carbs_g ?? null,
+    source: "meal_plan",
+    planned_meal_id: p.meal_id,
+  };
+}
+
+export interface SwapTarget {
+  date: string;
+  meal: Meal;
+  plannedMealId: string;
+}
+
+/** Mark entries as a swap for a planned meal: only the ones logged to that day and slot. */
+export function tagSwap(entries: FoodEntryInput[], swap: SwapTarget | null): FoodEntryInput[] {
+  if (!swap) return entries;
+  return entries.map((e) =>
+    e.local_date === swap.date && e.meal === swap.meal && !e.planned_meal_id ? { ...e, planned_meal_id: swap.plannedMealId } : e,
+  );
+}
+
+/** What happened to a planned meal on the day: not yet logged, logged as planned, or swapped. */
+export function plannedStatus(
+  mealId: string,
+  entries: Pick<FoodEntry, "planned_meal_id" | "source" | "name" | "deleted_at">[],
+): { kind: "open" } | { kind: "logged" } | { kind: "swapped"; names: string[] } {
+  const mine = entries.filter((e) => e.planned_meal_id === mealId && !e.deleted_at);
+  if (!mine.length) return { kind: "open" };
+  if (mine.some((e) => e.source === "meal_plan")) return { kind: "logged" };
+  return { kind: "swapped", names: mine.map((e) => e.name) };
 }
 
 // ---- Custom food form ----

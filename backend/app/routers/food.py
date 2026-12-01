@@ -1,5 +1,6 @@
 """Food log endpoints (ASC-62): entries, day view, goals, search, custom foods,
-saved meals (with photos) and photo/label estimates.
+saved meals (with photos), photo/label estimates, and the day's meal plan from
+the Eva wallboard (ASC-89).
 
 Every route acts on one user: the signed-in user, or — with the Eva key — the
 Eva-coached user named by `?user_id=` (default the owner). Every query filters
@@ -40,13 +41,14 @@ from ..schemas_food import (
     MealLogIn,
     NutritionGoalIn,
     NutritionGoalOut,
+    PlanOut,
     RecentOut,
     SavedMealIn,
     SavedMealItemOut,
     SavedMealOut,
     SavedMealPatch,
 )
-from ..services import food, outbox
+from ..services import food, meal_plan, outbox
 from ..services.food_estimate import EstimateError, estimate as run_estimate, sniff_image_type
 
 router = APIRouter(prefix="/api/food", tags=["food"])
@@ -75,6 +77,18 @@ async def get_day(
     db: Session = Depends(get_db),
 ) -> DayOut:
     return food.day_view(db, user, _date(date, user))
+
+
+# ---- Meal plan (ASC-89) ----
+@router.get("/plan", response_model=PlanOut)
+async def get_plan(
+    date: str | None = Query(default=None, description="YYYY-MM-DD; default today in the user's timezone"),
+    user: User = Depends(acting_user),
+    settings: Settings = Depends(get_settings),
+) -> PlanOut:
+    """The day's planned meals from the Eva wallboard. Log one with POST /entries,
+    setting `planned_meal_id` (and `source: meal_plan` when logged as planned)."""
+    return await meal_plan.fetch_plan(settings, user.user_id, _date(date, user))
 
 
 # ---- Entries ----
@@ -561,7 +575,7 @@ async def put_goals(body: NutritionGoalIn, user: User = Depends(acting_user), db
     if row is None:
         row = NutritionGoal(user_id=user.user_id, effective_from=start)
         db.add(row)
-    for key in ("calories", "protein_g", "carbs_g", "fat_g"):
+    for key in ("calories", "protein_pct", "fat_pct", "carbs_pct"):
         setattr(row, key, getattr(body, key))
     db.commit()
     return _goals_out(db, user)
