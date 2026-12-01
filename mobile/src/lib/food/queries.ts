@@ -11,7 +11,8 @@ import { ApiError, api, isNetworkError } from "../api";
 import { API_URL } from "../config";
 import { mirrorFoodToHealth, removeFoodFromHealth } from "../healthkit/sync";
 import * as queue from "../offlineQueue";
-import { sumNutrients } from "./nutrition";
+import { sumNutrients, tagSwap } from "./nutrition";
+import { getSwap } from "./swap";
 import type {
   CustomFood,
   CustomFoodInput,
@@ -20,6 +21,7 @@ import type {
   FoodEntryInput,
   FoodEntryPatch,
   FoodItem,
+  FoodPlan,
   LabelEstimate,
   MealEstimate,
   NutritionGoal,
@@ -39,6 +41,16 @@ export function useNutritionGoals() {
   return useQuery({
     queryKey: ["food-goals"],
     queryFn: () => api.get<{ current: NutritionGoal | null; history: NutritionGoal[] }>("/api/food/goals"),
+  });
+}
+
+/** The day's planned meals from the Eva wallboard (ASC-89). The server never fails
+ * this for a board outage: `status` says whether a plan could be read. */
+export function useFoodPlan(date: string) {
+  return useQuery({
+    queryKey: ["food-plan", date],
+    queryFn: () => api.get<FoodPlan>(`/api/food/plan?date=${date}`),
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -116,8 +128,10 @@ export interface LogResult {
   queued: number;
 }
 
-/** Save one or more entries; whatever can't reach the server is queued, in order. */
-export async function logEntries(qc: QueryClient, entries: FoodEntryInput[]): Promise<LogResult> {
+/** Save one or more entries; whatever can't reach the server is queued, in order.
+ * During a swap from a planned meal, entries for that day and slot record it. */
+export async function logEntries(qc: QueryClient, input: FoodEntryInput[]): Promise<LogResult> {
+  const entries = tagSwap(input, getSwap());
   let saved = 0;
   let offline = false;
   for (const e of entries) {

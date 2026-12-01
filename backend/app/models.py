@@ -331,6 +331,9 @@ class FoodEntry(_Nutrients, Base):
     # in Health only removes an imported entry nobody edited.
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The Eva board's `meal_id` when the entry was logged from the meal plan
+    # (ASC-89): as planned (source "meal_plan") or as a swap (any other source).
+    planned_meal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -365,7 +368,13 @@ class SavedMealItem(_Nutrients, Base):
 
 
 class NutritionGoal(Base):
-    """Daily targets from `effective_from` on. The latest row on or before a date applies."""
+    """Daily targets from `effective_from` on. The latest row on or before a date applies.
+
+    A calorie goal plus a PFC split: protein, fat and carbohydrate each as a whole
+    percent of calories, summing to 100 (ASC-89). There are no gram goals; the
+    app derives grams from the split (4/9/4 kcal per gram). The Eva board reads
+    `current` from GET /api/food/goals to build its meal plans.
+    """
 
     __tablename__ = "nutrition_goals"
     __table_args__ = (UniqueConstraint("user_id", "effective_from", name="uq_nutrition_goals_user_from"),)
@@ -374,9 +383,9 @@ class NutritionGoal(Base):
     user_id: Mapped[str | None] = _user_fk()
     effective_from: Mapped[str] = mapped_column(String, nullable=False)  # YYYY-MM-DD
     calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    protein_g: Mapped[float | None] = mapped_column(Float, nullable=True)
-    carbs_g: Mapped[float | None] = mapped_column(Float, nullable=True)
-    fat_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    protein_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fat_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    carbs_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 

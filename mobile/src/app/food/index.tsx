@@ -1,15 +1,16 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { FoodRow, FoodSearchResults, kcal, MealChips, MealPhoto } from "@/components/food";
 import { ErrorText, Eyebrow, Skeleton } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { setDraft } from "@/lib/food/draft";
+import { setSwap } from "@/lib/food/swap";
 import { entriesFromSavedMeal, mealForTime } from "@/lib/food/nutrition";
 import { customToItem, useCustomFoods, useLogFood, useRecentFoods, useSavedMeals } from "@/lib/food/queries";
 import type { FoodItem, Meal, SavedMeal } from "@/lib/food/types";
-import { MEALS } from "@/lib/food/types";
+import { MEAL_LABEL, MEALS } from "@/lib/food/types";
 import { alpha, COLORS, todayISO } from "@/lib/format";
 
 type Tab = "recent" | "frequent" | "meals" | "mine";
@@ -35,9 +36,16 @@ function Action({ label, icon, onPress }: { label: string; icon: string; onPress
 }
 
 export default function AddFoodScreen() {
-  const params = useLocalSearchParams<{ date?: string; meal?: string }>();
+  // `planned`: swapping a planned meal from the wallboard (ASC-89) — what's logged here records it.
+  const params = useLocalSearchParams<{ date?: string; meal?: string; planned?: string; plannedName?: string }>();
   const date = params.date ?? todayISO();
   const [meal, setMeal] = useState<Meal>(MEALS.includes(params.meal as Meal) ? (params.meal as Meal) : mealForTime());
+  const swapSlot = params.planned && MEALS.includes(params.meal as Meal) ? (params.meal as Meal) : null;
+  useEffect(() => {
+    if (!params.planned || !swapSlot) return;
+    setSwap({ date, meal: swapSlot, plannedMealId: params.planned });
+    return () => setSwap(null);
+  }, [date, swapSlot, params.planned]);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<Tab>("recent");
   const { user } = useAuth();
@@ -68,6 +76,14 @@ export default function AddFoodScreen() {
 
   return (
     <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-5 pb-16 pt-3" keyboardShouldPersistTaps="handled">
+      {swapSlot && (
+        <View className="rounded-xl border border-line bg-surface-2 px-4 py-3">
+          <Text className="text-sm text-text">Swapping {params.plannedName ?? "the planned meal"}</Text>
+          <Text className="text-xs text-faint">
+            {meal === swapSlot ? "What you log now replaces it in your log." : `Pick ${MEAL_LABEL[swapSlot]} to count this as the swap.`}
+          </Text>
+        </View>
+      )}
       <MealChips value={meal} onChange={setMeal} />
       <TextInput
         accessibilityLabel="Search foods"

@@ -8,7 +8,9 @@ export const MEAL_LABEL: Record<Meal, string> = { breakfast: "Breakfast", lunch:
 export type UnitType = "mass" | "volume" | "count";
 
 export type EntrySource =
-  | "manual" | "quick_add" | "database" | "photo_estimate" | "label_scan" | "eva_voice" | "eva_photo" | "healthkit";
+  | "manual" | "quick_add" | "database" | "photo_estimate" | "label_scan" | "eva_voice" | "eva_photo" | "healthkit"
+  /** Logged as planned from the Eva wallboard's meal plan (ASC-89). */
+  | "meal_plan";
 
 export const NUTRIENT_KEYS = ["calories", "protein_g", "carbs_g", "fat_g", "sugar_g", "fiber_g", "sodium_mg"] as const;
 export type NutrientKey = (typeof NUTRIENT_KEYS)[number];
@@ -32,6 +34,8 @@ export interface FoodEntryInput extends Nutrients {
   food_ref?: string | null;
   external_id?: string | null;
   notes?: string | null;
+  /** The board's meal_id when logged from the meal plan, as planned or as a swap. */
+  planned_meal_id?: string | null;
 }
 
 export interface FoodEntryPatch extends Nutrients {
@@ -61,6 +65,7 @@ export interface FoodEntry extends Nutrients {
   food_ref: string | null;
   external_id: string | null;
   notes: string | null;
+  planned_meal_id?: string | null;
   /** Set while the entry isn't counted (e.g. an imported duplicate). */
   dismissed_at?: string | null;
   /** Set once the user changed it; Apple Health never overwrites it then. */
@@ -72,12 +77,34 @@ export interface FoodEntry extends Nutrients {
   pending?: boolean;
 }
 
+/** A calorie goal plus a PFC split: whole percents of calories adding up to 100. Never grams. */
 export interface NutritionGoal {
   effective_from: string;
   calories: number | null;
-  protein_g: number | null;
-  carbs_g: number | null;
-  fat_g: number | null;
+  protein_pct: number | null;
+  fat_pct: number | null;
+  carbs_pct: number | null;
+}
+
+// ---- Meal plan from the Eva wallboard (ASC-89) ----
+export type PlanSlot = "breakfast" | "lunch" | "dinner";
+
+export interface PlannedMeal {
+  /** Stable on the board; recorded on entries logged from it. */
+  meal_id: string;
+  name: string;
+  servings: number;
+  /** For the planned portion. null while Eva is still estimating the meal. */
+  nutrition: { calories: number; protein_g: number | null; fat_g: number | null; carbs_g: number | null } | null;
+  image_url: string | null;
+}
+
+export interface FoodPlan {
+  date: string;
+  /** off: no board configured on the server · unavailable: the board didn't answer. */
+  status: "ok" | "off" | "unavailable";
+  slots: Record<PlanSlot, PlannedMeal[]>;
+  snack_allowance_kcal: number | null;
 }
 
 export interface FoodDay {

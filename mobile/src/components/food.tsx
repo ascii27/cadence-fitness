@@ -1,4 +1,5 @@
-/** Food log UI pieces (ASC-62): day summary, meal sections, search list, form fields. */
+/** Food log UI pieces (ASC-62): day summary, meal sections (with the wallboard's planned meals, ASC-89),
+ * search list, form fields. */
 import { router } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
@@ -8,9 +9,10 @@ import { authHeaders } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { setDraft } from "@/lib/food/draft";
 import { useFoodHealthSync } from "@/lib/healthkit/useFoodHealthSync";
-import { mealPhotoUrl, searchable, useFoodDay, useFoodSearch } from "@/lib/food/queries";
+import { describeServings, entryFromPlanned, goalGrams, plannedStatus } from "@/lib/food/nutrition";
+import { mealPhotoUrl, searchable, useFoodDay, useFoodPlan, useFoodSearch, useLogFood } from "@/lib/food/queries";
 import { lineNutrients, type ReviewLine } from "@/lib/food/review";
-import type { FoodDay, FoodEntry, FoodItem, Meal, SavedMeal, Totals } from "@/lib/food/types";
+import type { FoodDay, FoodEntry, FoodItem, FoodPlan, Meal, PlannedMeal, SavedMeal, Totals } from "@/lib/food/types";
 import { MEAL_LABEL, MEALS } from "@/lib/food/types";
 import { amountUnit, formatAmount, formatBasis, fromDisplayAmount, toDisplayAmount } from "@/lib/food/units";
 import { alpha, COLORS } from "@/lib/format";
@@ -147,6 +149,8 @@ function Macro({ label, value, goal, color }: { label: string; value: number; go
 export function DaySummary({ day }: { day: FoodDay }) {
   const target = day.target_calories;
   const remaining = day.remaining_calories;
+  // Goals are a PFC split; grams are the split of the day's calorie target.
+  const grams = goalGrams(day.goal ? { ...day.goal, calories: target ?? day.goal.calories } : null);
   return (
     <Card className="gap-4">
       <View className="flex-row items-end justify-between">
@@ -179,9 +183,9 @@ export function DaySummary({ day }: { day: FoodDay }) {
         </Pressable>
       )}
       <View className="flex-row gap-4">
-        <Macro label="Protein" value={day.totals.protein_g} goal={day.goal?.protein_g} color={COLORS.sky} />
-        <Macro label="Carbs" value={day.totals.carbs_g} goal={day.goal?.carbs_g} color={COLORS.amber} />
-        <Macro label="Fat" value={day.totals.fat_g} goal={day.goal?.fat_g} color={COLORS.go} />
+        <Macro label="Protein" value={day.totals.protein_g} goal={grams?.protein_g} color={COLORS.sky} />
+        <Macro label="Carbs" value={day.totals.carbs_g} goal={grams?.carbs_g} color={COLORS.amber} />
+        <Macro label="Fat" value={day.totals.fat_g} goal={grams?.fat_g} color={COLORS.go} />
       </View>
     </Card>
   );
@@ -207,6 +211,9 @@ function EntryRow({ entry, units }: { entry: FoodEntry; units: FoodUnits }) {
           {amount ? <Text className="text-xs text-faint">{amount}</Text> : null}
           {isEstimate(entry.source) && <EstimateBadge confidence={entry.confidence} />}
           {imported && <HealthBadge />}
+          {entry.planned_meal_id && (
+            <Text className="text-[10px] uppercase tracking-widest text-sky">{entry.source === "meal_plan" ? "From plan" : "Swap"}</Text>
+          )}
           {dismissed && <Text className="text-[10px] uppercase tracking-widest text-faint">Dismissed · not counted</Text>}
           {entry.pending && <Text className="text-[10px] uppercase tracking-widest text-amber">Not synced</Text>}
         </View>
@@ -216,9 +223,81 @@ function EntryRow({ entry, units }: { entry: FoodEntry; units: FoodUnits }) {
   );
 }
 
-function MealSection({ meal, day, units }: { meal: Meal; day: FoodDay; units: FoodUnits }) {
+function PlanPhoto({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false);
+  if (!url || failed) {
+    return <View className="h-12 w-12 items-center justify-center rounded-lg bg-surface-2"><Text className="text-faint">🍱</Text></View>;
+  }
+  return (
+    <Image
+      accessibilityIgnoresInvertColors
+      source={{ uri: url }}
+      onError={() => setFailed(true)}
+      style={{ width: 48, height: 48, borderRadius: 8, backgroundColor: COLORS.surface2 }}
+    />
+  );
+}
+
+/** A meal the wallboard planned for this slot: log it as planned in one tap, or swap it for something else. */
+function PlannedRow({ planned, meal, day }: { planned: PlannedMeal; meal: Meal; day: FoodDay }) {
+  const log = useLogFood();
+  const status = plannedStatus(planned.meal_id, day.entries);
+  const n = planned.nutrition;
+  const detail = n
+    ? `${describeServings(planned.servings)} · ${kcal(n.calories)} kcal · P ${g(n.protein_g)} · C ${g(n.carbs_g)} · F ${g(n.fat_g)}`
+    : `${describeServings(planned.servings)} · Eva is still estimating this meal`;
+  return (
+    <View className="gap-2 border-t border-line py-3" style={{ opacity: status.kind === "open" ? 1 : 0.6 }}>
+      <View className="flex-row items-center gap-3">
+        <PlanPhoto url={planned.image_url} />
+        <View className="flex-1">
+          <Text className="text-[10px] font-semibold uppercase tracking-widest text-sky">Planned</Text>
+          <Text className="text-base text-text" numberOfLines={1}>{planned.name}</Text>
+          <Text className="font-mono text-xs text-faint" numberOfLines={1}>{detail}</Text>
+          {status.kind === "logged" && <Text className="mt-0.5 text-xs text-go">✓ Logged as planned</Text>}
+          {status.kind === "swapped" && (
+            <Text className="mt-0.5 text-xs text-amber" numberOfLines={1}>Swapped for {status.names.join(", ")}</Text>
+          )}
+        </View>
+      </View>
+      {status.kind === "open" && (
+        <View className="flex-row gap-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Log ${planned.name} as planned`}
+            disabled={!n || log.isPending}
+            onPress={() => log.mutate([entryFromPlanned(planned, meal, day.date)])}
+            className="min-h-[40px] flex-1 items-center justify-center rounded-full"
+            style={{ backgroundColor: alpha(COLORS.ember, n ? 0.15 : 0.05) }}
+          >
+            {log.isPending ? (
+              <ActivityIndicator color={COLORS.ember} />
+            ) : (
+              <Text className="font-medium" style={{ color: n ? COLORS.ember : COLORS.faint }}>Log as planned</Text>
+            )}
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Swap ${planned.name} for something else`}
+            onPress={() =>
+              router.push({ pathname: "/food", params: { date: day.date, meal, planned: planned.meal_id, plannedName: planned.name } })
+            }
+            className="min-h-[40px] flex-1 items-center justify-center rounded-full border border-line bg-surface-2"
+          >
+            <Text className="font-medium text-muted">Swap…</Text>
+          </Pressable>
+        </View>
+      )}
+      {log.isError && <ErrorText>{log.error.message}</ErrorText>}
+    </View>
+  );
+}
+
+function MealSection({ meal, day, units, plan }: { meal: Meal; day: FoodDay; units: FoodUnits; plan?: FoodPlan }) {
   const entries = day.entries.filter((e) => e.meal === meal);
   const sub: Totals = day.meals[meal];
+  const planned = plan?.status === "ok" && meal !== "snack" ? plan.slots[meal] ?? [] : [];
+  const allowance = plan?.status === "ok" && meal === "snack" ? plan.snack_allowance_kcal : null;
   return (
     <Card className="gap-1 py-4">
       <View className="flex-row items-center justify-between pb-2">
@@ -227,6 +306,9 @@ function MealSection({ meal, day, units }: { meal: Meal; day: FoodDay; units: Fo
           <Text className="font-mono text-xs text-faint">
             {kcal(sub.calories)} kcal · P {g(sub.protein_g)} · C {g(sub.carbs_g)} · F {g(sub.fat_g)}
           </Text>
+          {allowance != null && (
+            <Text className="font-mono text-xs text-sky">Plan allows {kcal(allowance)} kcal of snacks</Text>
+          )}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -237,6 +319,7 @@ function MealSection({ meal, day, units }: { meal: Meal; day: FoodDay; units: Fo
           <Text className="font-medium text-ember">+ Log</Text>
         </Pressable>
       </View>
+      {planned.map((p) => <PlannedRow key={p.meal_id} planned={p} meal={meal} day={day} />)}
       {entries.map((e) => <EntryRow key={e.id} entry={e} units={units} />)}
     </Card>
   );
@@ -246,13 +329,17 @@ export function FoodDaySection({ date }: { date: string }) {
   const { user } = useAuth();
   const units = user?.units_food ?? "metric";
   const day = useFoodDay(date);
+  const plan = useFoodPlan(date);
   if (day.isLoading) return <Skeleton height={420} />;
   if (day.isError || !day.data) return <ErrorText>Couldn&apos;t load this day&apos;s food. Check your connection.</ErrorText>;
   return (
     <View className="gap-4">
       <DaySummary day={day.data} />
       <HealthFoodPrompt />
-      {MEALS.map((m) => <MealSection key={m} meal={m} day={day.data} units={units} />)}
+      {plan.data?.status === "unavailable" && (
+        <Text className="text-xs text-faint">Couldn&apos;t reach the wallboard, so planned meals aren&apos;t shown.</Text>
+      )}
+      {MEALS.map((m) => <MealSection key={m} meal={m} day={day.data} units={units} plan={plan.data} />)}
     </View>
   );
 }

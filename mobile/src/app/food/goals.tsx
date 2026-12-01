@@ -5,7 +5,7 @@ import { ScrollView, Text, View } from "react-native";
 import { NumberField, parseNum, TextField } from "@/components/food";
 import { Button, Card, Choice, ErrorText, Eyebrow, Skeleton } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
-import { ACTIVITY_LABEL, ageFrom, suggestTarget, type ActivityLevel } from "@/lib/food/nutrition";
+import { ACTIVITY_LABEL, ageFrom, goalGrams, splitError, suggestTarget, type ActivityLevel } from "@/lib/food/nutrition";
 import { useNutritionGoals, useSaveNutritionGoals } from "@/lib/food/queries";
 import type { NutritionGoal } from "@/lib/food/types";
 import { isoOf } from "@/lib/format";
@@ -16,7 +16,12 @@ import { displayToKg, kgToDisplay } from "@/lib/units";
 const CM_PER_IN = 2.54;
 const s = (v: number | null | undefined) => (v == null ? "" : String(v));
 
-/** Daily calorie + macro targets, with a suggestion from body info the user can accept or override. */
+/**
+ * Daily calorie goal plus a PFC split (protein, fat, carbs as percents of
+ * calories adding up to 100), with a suggestion from body info the user can
+ * accept or override. Cadence owns these: the Eva wallboard reads them to build
+ * its meal plans (ASC-89).
+ */
 export default function FoodGoalsScreen() {
   const goals = useNutritionGoals();
   const vitals = useRecentVitals(30);
@@ -33,9 +38,9 @@ function GoalsForm({ current, latestKg }: { current: NutritionGoal | null; lates
   const imperial = wUnit === "lb";
 
   const [calories, setCalories] = useState(s(current?.calories));
-  const [protein, setProtein] = useState(s(current?.protein_g));
-  const [carbs, setCarbs] = useState(s(current?.carbs_g));
-  const [fat, setFat] = useState(s(current?.fat_g));
+  const [protein, setProtein] = useState(s(current?.protein_pct));
+  const [fat, setFat] = useState(s(current?.fat_pct));
+  const [carbs, setCarbs] = useState(s(current?.carbs_pct));
 
   // Body info for the suggestion: saved profile, plus the latest weigh-in from vitals.
   const [weight, setWeight] = useState(latestKg != null ? String(kgToDisplay(latestKg, wUnit)) : "");
@@ -80,9 +85,9 @@ function GoalsForm({ current, latestKg }: { current: NutritionGoal | null; lates
   async function applySuggestion() {
     if (!suggestion || !body) return;
     setCalories(String(suggestion.calories));
-    setProtein(String(suggestion.protein_g));
-    setCarbs(String(suggestion.carbs_g));
-    setFat(String(suggestion.fat_g));
+    setProtein(String(suggestion.split.protein_pct));
+    setFat(String(suggestion.split.fat_pct));
+    setCarbs(String(suggestion.split.carbs_pct));
     // Keep the body info for next time.
     profile.mutate({
       height_cm: Math.round(body.heightCm * 10) / 10,
@@ -95,27 +100,45 @@ function GoalsForm({ current, latestKg }: { current: NutritionGoal | null; lates
   async function saveGoals() {
     await save.mutateAsync({
       calories: parseNum(calories) == null ? null : Math.round(parseNum(calories)!),
-      protein_g: parseNum(protein),
-      carbs_g: parseNum(carbs),
-      fat_g: parseNum(fat),
+      protein_pct: parseNum(protein),
+      fat_pct: parseNum(fat),
+      carbs_pct: parseNum(carbs),
     });
     router.back();
   }
 
   const cal = parseNum(calories);
+  const [p, f, c] = [parseNum(protein), parseNum(fat), parseNum(carbs)];
+  const splitMsg = splitError(p, f, c);
+  const grams = splitMsg ? null : goalGrams({ calories: cal, protein_pct: p, fat_pct: f, carbs_pct: c });
   return (
     <ScrollView className="flex-1 bg-ink" contentContainerClassName="gap-4 px-5 pb-16 pt-3" keyboardShouldPersistTaps="handled">
       <Card className="gap-4">
         <Eyebrow>Daily targets</Eyebrow>
         <NumberField label="Calories" value={calories} onChange={setCalories} suffix="kcal" decimal={false} />
+        <Text className="text-sm text-muted">PFC split, as a percent of calories</Text>
         <View className="flex-row gap-3">
-          <NumberField label="Protein" value={protein} onChange={setProtein} suffix="g" />
-          <NumberField label="Carbs" value={carbs} onChange={setCarbs} suffix="g" />
-          <NumberField label="Fat" value={fat} onChange={setFat} suffix="g" />
+          <NumberField label="Protein" value={protein} onChange={setProtein} suffix="%" decimal={false} />
+          <NumberField label="Fat" value={fat} onChange={setFat} suffix="%" decimal={false} />
+          <NumberField label="Carbs" value={carbs} onChange={setCarbs} suffix="%" decimal={false} />
         </View>
-        <Text className="text-xs text-faint">New targets apply from today; past days keep the goal they had.</Text>
+        {splitMsg ? (
+          <Text className="text-xs text-rose">{splitMsg}</Text>
+        ) : grams ? (
+          <Text className="font-mono text-xs text-faint">
+            ≈ P {grams.protein_g} g · F {grams.fat_g} g · C {grams.carbs_g} g a day
+          </Text>
+        ) : null}
+        <Text className="text-xs text-faint">
+          New targets apply from today; past days keep the goal they had. Eva&apos;s meal plans on the wallboard use these.
+        </Text>
         {save.isError && <ErrorText>{save.error.message}</ErrorText>}
-        <Button title="Save targets" loading={save.isPending} disabled={cal != null && (cal < 500 || cal > 10000)} onPress={() => void saveGoals()} />
+        <Button
+          title="Save targets"
+          loading={save.isPending}
+          disabled={(cal != null && (cal < 500 || cal > 10000)) || splitMsg != null}
+          onPress={() => void saveGoals()}
+        />
       </Card>
 
       <Card className="gap-4">
@@ -152,7 +175,8 @@ function GoalsForm({ current, latestKg }: { current: NutritionGoal | null; lates
               {suggestion.adjustment ? ` · ${suggestion.adjustment > 0 ? "+" : ""}${suggestion.adjustment} for your goal` : ""}
             </Text>
             <Text className="text-xs text-faint">
-              Protein {suggestion.protein_g} g · Carbs {suggestion.carbs_g} g · Fat {suggestion.fat_g} g
+              Protein {suggestion.split.protein_pct}% · Fat {suggestion.split.fat_pct}% · Carbs {suggestion.split.carbs_pct}%
+              {` (${suggestion.protein_g} / ${suggestion.fat_g} / ${suggestion.carbs_g} g)`}
             </Text>
             <Button title="Use these numbers" variant="secondary" onPress={() => void applySuggestion()} />
           </View>
