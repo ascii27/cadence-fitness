@@ -7,8 +7,13 @@ Cadence: Michael's fitness, health and food tracker. FastAPI + SQLite backend (`
 ```bash
 uv run --directory backend pytest
 npm --prefix frontend test
+npm --prefix frontend run lint
 npm --prefix frontend run build
+(cd backend && uvx ruff@0.17.8 check .)
+(cd mobile && npx eslint . && npm run typecheck && npx jest --ci)
 ```
+
+CI runs these on every PR.
 
 ## Deploying to exe.dev
 

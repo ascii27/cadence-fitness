@@ -23,3 +23,5 @@ backend/static/
 /signin.png
 /today.png
 .playwright-mcp/
+coverage/
+.coverage
