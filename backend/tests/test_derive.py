@@ -15,7 +15,6 @@ def _routine():
 
 
 def test_seed_routine_current(client):
-    r = client.get("/api/routine/current") if False else None  # current needs auth; checked elsewhere
     routine = _routine()
     assert routine is not None
     assert routine.version == 1
