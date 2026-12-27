@@ -3,6 +3,7 @@ import { Pressable, Text, View } from "react-native";
 
 import { FoodDaySection } from "@/components/food";
 import { HealthReadings } from "@/components/healthReadings";
+import { ScalePrompt } from "@/components/scale";
 import { Choice, Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
 import { RecentVitals, VitalsForm } from "@/components/vitals";
 import { useAuth } from "@/lib/auth";
@@ -48,6 +49,8 @@ export default function HealthScreen() {
           <Choice key={s} label={s === "vitals" ? "Vitals" : "Food"} active={section === s} onPress={() => setSection(s)} />
         ))}
       </View>
+
+      <ScalePrompt unit={unit} />
 
       {section === "food" ? (
         <FoodDaySection date={date} />

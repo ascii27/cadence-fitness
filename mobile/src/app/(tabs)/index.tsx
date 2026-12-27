@@ -3,6 +3,7 @@ import { View } from "react-native";
 
 import { ActivitySummary, HealthSyncError, HealthWorkoutPrompt } from "@/components/activity";
 import { StreakMeter } from "@/components/bits";
+import { ScalePrompt } from "@/components/scale";
 import { DayContextToggle, DayNav, DelayControls, EvaUpdateBanner, ReadinessCheck, RestCard, SessionCard } from "@/components/today";
 import { ErrorText, Eyebrow, Screen, Skeleton } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
@@ -25,6 +26,7 @@ export default function TodayScreen() {
       {routine.data?.eva_update_pending && <EvaUpdateBanner reason={routine.data.reason} />}
       <DayNav dateIso={date} onChange={setDate} />
       <HealthSyncError message={healthError} />
+      <ScalePrompt unit={user?.units_weight ?? "kg"} />
       {day.isLoading || !data ? (
         day.isError ? <ErrorText>Couldn't load this day's plan. Check your connection.</ErrorText> : <Skeleton height={320} />
       ) : (

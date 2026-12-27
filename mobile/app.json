@@ -32,7 +32,7 @@
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "Cadence reads your weight, blood pressure, sleep, workouts and the food other apps log so your vitals, session logs and calorie totals fill themselves in.",
-          "NSHealthUpdateUsageDescription": "Cadence saves the sessions you log as workouts, and the food you log as nutrition, in Apple Health.",
+          "NSHealthUpdateUsageDescription": "Cadence saves the sessions you log as workouts, the food you log as nutrition, and weight and body composition from your scale in Apple Health.",
           "background": true
         }
       ],
@@ -43,6 +43,12 @@
           "photosPermission": "Cadence uses photos you pick to estimate a meal's calories or read a nutrition label.",
           "cameraPermission": "Cadence uses the camera to photograph meals and nutrition labels so you can log food quickly.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "react-native-ble-manager",
+        {
+          "bluetoothAlwaysPermission": "Cadence connects to your Qardio scale over Bluetooth to record your weigh-ins."
         }
       ]
     ],

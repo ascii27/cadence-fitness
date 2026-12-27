@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { ScaleCard, ScalePrompt } from "@/components/scale";
 import { Button, Card, Choice, ErrorText, Eyebrow, H1, Screen } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { COLORS } from "@/lib/format";
@@ -187,6 +188,13 @@ export default function SettingsScreen() {
       </Card>
 
       <HealthCard />
+
+      {healthAvailable() && (
+        <>
+          <ScalePrompt unit={user?.units_weight ?? "kg"} />
+          <ScaleCard unit={user?.units_weight ?? "kg"} />
+        </>
+      )}
 
       <Card className="gap-3">
         <Eyebrow>Daily step goal</Eyebrow>
