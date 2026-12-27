@@ -251,6 +251,7 @@ export interface VitalsImportItem {
   weight_kg?: number | null;
   systolic?: number | null;
   diastolic?: number | null;
+  pulse?: number | null;
   sleep_minutes?: number | null;
 }
 

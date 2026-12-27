@@ -77,7 +77,7 @@ beforeEach(async () => {
 describe("opt-in", () => {
   it("does nothing with food until the user turns it on", async () => {
     await connect();
-    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: false, scale: false });
+    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: false, scale: false, cuff: false });
     await syncHealth({ force: true });
     expect(n.nutritionSamples).not.toHaveBeenCalled();
     expect(n.foodCorrelations).not.toHaveBeenCalled();
@@ -88,10 +88,10 @@ describe("opt-in", () => {
 
   it("asks for nutrition permissions when turned on, and keeps asking for them", async () => {
     await connect({ nutrition: true });
-    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: true, scale: false });
+    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: true, scale: false, cuff: false });
     expect(await nutritionEnabled()).toBe(true);
     await connect();
-    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: true, scale: false });
+    expect(n.requestPermissions).toHaveBeenLastCalledWith({ nutrition: true, scale: false, cuff: false });
   });
 
   it("sign-out clears food sync state", async () => {

@@ -24,6 +24,8 @@ export interface PlainBloodPressure {
   endDate: Date;
   systolic: number;
   diastolic: number;
+  /** Only on readings Cadence took with the cuff. */
+  pulse?: number;
 }
 
 export interface PlainSleep {
@@ -236,6 +238,7 @@ export function buildVitalsImport(
     if (bp) {
       item.systolic = Math.round(bp.systolic);
       item.diastolic = Math.round(bp.diastolic);
+      if (bp.pulse != null) item.pulse = Math.round(bp.pulse);
     }
     const mins = sleepMinutesForMorning(sleep, date);
     if (mins != null && mins > 0) item.sleep_minutes = mins;

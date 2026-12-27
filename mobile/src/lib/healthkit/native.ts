@@ -102,15 +102,24 @@ export const SCALE_SHARE = [
   "HKQuantityTypeIdentifierLeanBodyMass",
 ] as const;
 
+/** Written for readings from the blood pressure cuff (ASC-231). */
+export const CUFF_SHARE = [
+  "HKQuantityTypeIdentifierBloodPressureSystolic",
+  "HKQuantityTypeIdentifierBloodPressureDiastolic",
+  "HKQuantityTypeIdentifierHeartRate",
+] as const;
+
 export interface PermissionOptions {
   /** Food, once the user turned food sync on (ASC-86). */
   nutrition?: boolean;
   /** Body measurements, once the user connected a scale (ASC-230). */
   scale?: boolean;
+  /** Blood pressure and pulse, once the user measured with the cuff (ASC-231). */
+  cuff?: boolean;
 }
 
-export function shareTypes({ nutrition = false, scale = false }: PermissionOptions = {}): string[] {
-  return [...SHARE, ...(nutrition ? NUTRITION_TYPE_IDS : []), ...(scale ? SCALE_SHARE : [])];
+export function shareTypes({ nutrition = false, scale = false, cuff = false }: PermissionOptions = {}): string[] {
+  return [...SHARE, ...(nutrition ? NUTRITION_TYPE_IDS : []), ...(scale ? SCALE_SHARE : []), ...(cuff ? CUFF_SHARE : [])];
 }
 
 /**
@@ -166,7 +175,8 @@ export async function bloodPressure(start: Date, end: Date): Promise<PlainBloodP
       }
     }
     if (systolic != null && diastolic != null) {
-      out.push({ startDate: c.startDate, endDate: c.endDate, systolic, diastolic });
+      const pulse = (c.metadata as Meta)?.[CUFF_PULSE_KEY];
+      out.push({ startDate: c.startDate, endDate: c.endDate, systolic, diastolic, ...(typeof pulse === "number" ? { pulse } : {}) });
     }
   }
   return out;
@@ -301,6 +311,48 @@ export async function saveBodyMeasurements(m: {
       HKMetadataKeySyncVersion: Date.now(),
     } as never);
     if (!saved) throw new Error(`Apple Health didn't save the ${s.part}`);
+  }
+}
+
+/** On our own blood pressure samples: the pulse measured with them. */
+const CUFF_PULSE_KEY = "CadencePulse";
+
+/**
+ * Write one cuff reading, replacing it if saved again (see above). Throws if
+ * the blood pressure isn't saved; a refused heart rate sample is only reported.
+ */
+export async function saveBloodPressure(r: {
+  key: string;
+  at: Date;
+  systolic: number;
+  diastolic: number;
+  pulse: number | null;
+}): Promise<{ pulseSaved: boolean }> {
+  const tag = (part: string) => ({
+    HKMetadataKeySyncIdentifier: `cadence.cuff.${r.key}.${part}`,
+    HKMetadataKeySyncVersion: Date.now(),
+  });
+  const sample = (id: (typeof CUFF_SHARE)[number], quantity: number, part: string) => ({
+    quantityType: id as never,
+    unit: "mmHg",
+    quantity,
+    startDate: r.at,
+    endDate: r.at,
+    metadata: tag(part),
+  });
+  const saved = await saveCorrelationSample(
+    "HKCorrelationTypeIdentifierBloodPressure",
+    [sample(CUFF_SHARE[0], r.systolic, "systolic"), sample(CUFF_SHARE[1], r.diastolic, "diastolic")],
+    r.at,
+    r.at,
+    { ...tag("bp"), ...(r.pulse == null ? {} : { [CUFF_PULSE_KEY]: r.pulse }) },
+  );
+  if (!saved) throw new Error("Apple Health didn't save the blood pressure");
+  if (r.pulse == null) return { pulseSaved: true };
+  try {
+    return { pulseSaved: !!(await saveQuantitySample(CUFF_SHARE[2], "count/min", r.pulse, r.at, r.at, tag("pulse") as never)) };
+  } catch {
+    return { pulseSaved: false };
   }
 }
 

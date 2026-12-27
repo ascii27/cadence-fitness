@@ -6,13 +6,15 @@
  *   see useHealthSyncError);
  * - keeps HealthKit background delivery registered (background.ts) and
  *   refreshes cached data after a background-triggered sync;
- * - listens for the Qardio scale, if one is connected, while the app is in front.
+ * - listens for the Qardio scale, if one is connected, while the app is in front;
+ * - stops the blood pressure cuff if the app leaves the front mid-reading.
  */
 import NetInfo from "@react-native-community/netinfo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
+import { cuffSession, onCuffSynced } from "./cuff";
 import { enableBackgroundSync, onBackgroundSync } from "./healthkit/background";
 import { syncHealth, type HealthSyncResult } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
@@ -87,6 +89,7 @@ export function useAppSync(enabled: boolean) {
     };
     const unsubBg = onBackgroundSync(refreshSynced);
     const unsubScale = onScaleSynced(refreshSynced);
+    const unsubCuff = onCuffSynced(refreshSynced);
 
     const unsubNet = NetInfo.addEventListener((state) => {
       const up = state.isConnected !== false && state.isInternetReachable !== false;
@@ -101,6 +104,7 @@ export function useAppSync(enabled: boolean) {
         void resumeScale();
       } else if (s === "background") {
         void scaleSession.stop(); // the scale takes one phone at a time
+        void cuffSession.stop(); // never leave it inflating with no Stop button
       }
     });
     void drain();
@@ -117,7 +121,9 @@ export function useAppSync(enabled: boolean) {
       cancelled = true;
       unsubBg();
       unsubScale();
+      unsubCuff();
       void scaleSession.stop();
+      void cuffSession.stop();
       unsubNet();
       sub.remove();
       clearInterval(interval);
