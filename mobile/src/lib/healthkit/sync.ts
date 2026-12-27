@@ -44,6 +44,8 @@ const K_NUTRITION = "cadence.hk.nutrition";
 const K_NUTRITION_ANCHORS = "cadence.hk.nutrition_anchors";
 const K_FOOD_OUT_CURSOR = "cadence.hk.food_out_cursor";
 const K_FOOD_MIRRORED = "cadence.hk.food_mirrored";
+// Weigh-ins from a scale (ASC-230): opt-in flag for writing body measurements.
+const K_SCALE = "cadence.hk.scale";
 const FOOD_KEYS = [K_NUTRITION, K_NUTRITION_ANCHORS, K_FOOD_OUT_CURSOR, K_FOOD_MIRRORED];
 
 export const SYNC_DEBOUNCE_MS = 10 * 60 * 1000;
@@ -55,16 +57,19 @@ export async function isConnected(): Promise<boolean> {
 /**
  * Ask for permissions and remember the user opted in. `nutrition` adds food
  * (read and write); Settings and the Food section pass it, onboarding doesn't.
+ * `scale` adds writing weight and body composition, when a scale is connected.
  */
-export async function connect({ nutrition = false }: { nutrition?: boolean } = {}): Promise<boolean> {
+export async function connect({ nutrition = false, scale = false }: hk.PermissionOptions = {}): Promise<boolean> {
   if (!hk.available()) return false;
   const withFood = nutrition || (await nutritionEnabled());
-  const ok = await hk.requestPermissions(withFood);
+  const withScale = scale || (await scaleEnabled());
+  const ok = await hk.requestPermissions({ nutrition: withFood, scale: withScale });
   if (ok) {
     await AsyncStorage.multiSet([
       [K_CONNECTED, "1"],
       [K_PERMS, String(hk.PERMISSIONS_VERSION)],
       ...(withFood ? [[K_NUTRITION, "1"] as [string, string]] : []),
+      ...(withScale ? [[K_SCALE, "1"] as [string, string]] : []),
     ]);
   }
   return ok;
@@ -75,10 +80,14 @@ export async function nutritionEnabled(): Promise<boolean> {
   return (await AsyncStorage.getItem(K_NUTRITION)) === "1";
 }
 
+async function scaleEnabled(): Promise<boolean> {
+  return (await AsyncStorage.getItem(K_SCALE)) === "1";
+}
+
 /** Re-ask once after READ/SHARE gain types, so Apple shows the sheet for the new ones. */
 async function ensureCurrentPermissions(): Promise<void> {
   if (Number((await AsyncStorage.getItem(K_PERMS)) ?? "1") >= hk.PERMISSIONS_VERSION) return;
-  await hk.requestPermissions(await nutritionEnabled());
+  await hk.requestPermissions({ nutrition: await nutritionEnabled(), scale: await scaleEnabled() });
   await AsyncStorage.setItem(K_PERMS, String(hk.PERMISSIONS_VERSION));
 }
 
@@ -109,7 +118,7 @@ export async function lastSyncAt(): Promise<Date | null> {
 }
 
 export async function clearHealthState(): Promise<void> {
-  await AsyncStorage.multiRemove([K_CONNECTED, K_LAST_DATE, K_LAST_AT, K_LAST_ERROR, K_PERMS, ...FOOD_KEYS]);
+  await AsyncStorage.multiRemove([K_CONNECTED, K_LAST_DATE, K_LAST_AT, K_LAST_ERROR, K_PERMS, K_SCALE, ...FOOD_KEYS]);
 }
 
 export interface HealthSyncResult {
@@ -146,6 +155,15 @@ export function syncHealth(opts: { force?: boolean; now?: Date; interactive?: bo
     healthRun = null;
   });
   return healthRun;
+}
+
+/**
+ * Sync something Cadence just wrote to Health. A run already in progress may
+ * have read Health before the write, so wait for it and run again.
+ */
+export async function syncHealthNow(): Promise<HealthSyncResult> {
+  while (healthRun) await healthRun.catch(() => undefined);
+  return syncHealth({ force: true, interactive: false });
 }
 
 async function runSyncHealth({ force = false, now = new Date(), interactive = true } = {}): Promise<HealthSyncResult> {

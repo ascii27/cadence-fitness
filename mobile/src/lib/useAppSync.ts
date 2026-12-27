@@ -5,7 +5,8 @@
  *   launch/foreground (debounced in sync.ts; failures are stored and shown,
  *   see useHealthSyncError);
  * - keeps HealthKit background delivery registered (background.ts) and
- *   refreshes cached data after a background-triggered sync.
+ *   refreshes cached data after a background-triggered sync;
+ * - listens for the Qardio scale, if one is connected, while the app is in front.
  */
 import NetInfo from "@react-native-community/netinfo";
 import { useQueryClient } from "@tanstack/react-query";
@@ -13,9 +14,11 @@ import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 
 import { enableBackgroundSync, onBackgroundSync } from "./healthkit/background";
-import { syncHealth } from "./healthkit/sync";
+import { syncHealth, type HealthSyncResult } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import { invalidateDays, sendQueued } from "./queries";
+import { resumeScale, scaleSession } from "./scale";
+import { onScaleSynced } from "./scale/store";
 
 export function useAppSync(enabled: boolean) {
   const qc = useQueryClient();
@@ -67,7 +70,7 @@ export function useAppSync(enabled: boolean) {
       }
     };
 
-    const unsubBg = onBackgroundSync((res) => {
+    const refreshSynced = (res: Pick<HealthSyncResult, "updated" | "metricsUpdated" | "activityUpdated" | "foodUpdated">) => {
       if (res.updated.length) {
         qc.invalidateQueries({ queryKey: ["vitals"] });
         qc.invalidateQueries({ queryKey: ["vitals-recent"] });
@@ -81,7 +84,9 @@ export function useAppSync(enabled: boolean) {
         qc.invalidateQueries({ queryKey: ["food-day"] });
         qc.invalidateQueries({ queryKey: ["food-recent"] });
       }
-    });
+    };
+    const unsubBg = onBackgroundSync(refreshSynced);
+    const unsubScale = onScaleSynced(refreshSynced);
 
     const unsubNet = NetInfo.addEventListener((state) => {
       const up = state.isConnected !== false && state.isInternetReachable !== false;
@@ -93,18 +98,26 @@ export function useAppSync(enabled: boolean) {
         void drain();
         void health();
         void enableBackgroundSync();
+        void resumeScale();
+      } else if (s === "background") {
+        void scaleSession.stop(); // the scale takes one phone at a time
       }
     });
     void drain();
     // A background launch (HealthKit wake) syncs from background.ts without
     // prompting; the foreground sync waits until the app is actually opened.
-    if (AppState.currentState !== "background") void health();
+    if (AppState.currentState !== "background") {
+      void health();
+      void resumeScale();
+    }
     void enableBackgroundSync();
     const interval = setInterval(() => void drain(), 30_000);
 
     return () => {
       cancelled = true;
       unsubBg();
+      unsubScale();
+      void scaleSession.stop();
       unsubNet();
       sub.remove();
       clearInterval(interval);

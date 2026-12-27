@@ -21,6 +21,7 @@ import {
   queryWorkoutSamples,
   requestAuthorization,
   saveCorrelationSample,
+  saveQuantitySample,
   saveWorkoutSample,
   subscribeToChanges,
 } from "@kingstinct/react-native-healthkit";
@@ -94,8 +95,22 @@ export const READ: readonly string[] = readTypes(99, true);
 
 export const SHARE = ["HKWorkoutTypeIdentifier", "HKQuantityTypeIdentifierActiveEnergyBurned"] as const;
 
-export function shareTypes(nutrition = false): string[] {
-  return [...SHARE, ...(nutrition ? NUTRITION_TYPE_IDS : [])];
+/** Written for weigh-ins from a connected scale (ASC-230). */
+export const SCALE_SHARE = [
+  "HKQuantityTypeIdentifierBodyMass",
+  "HKQuantityTypeIdentifierBodyFatPercentage",
+  "HKQuantityTypeIdentifierLeanBodyMass",
+] as const;
+
+export interface PermissionOptions {
+  /** Food, once the user turned food sync on (ASC-86). */
+  nutrition?: boolean;
+  /** Body measurements, once the user connected a scale (ASC-230). */
+  scale?: boolean;
+}
+
+export function shareTypes({ nutrition = false, scale = false }: PermissionOptions = {}): string[] {
+  return [...SHARE, ...(nutrition ? NUTRITION_TYPE_IDS : []), ...(scale ? SCALE_SHARE : [])];
 }
 
 /**
@@ -115,12 +130,12 @@ export function available(): boolean {
 }
 
 /** Shows Apple's permission sheet (only the first time per type). */
-export async function requestPermissions(nutrition = false): Promise<boolean> {
+export async function requestPermissions(opts: PermissionOptions = {}): Promise<boolean> {
   if (!available()) return false;
   // The library types these as identifier unions; catalog ids are checked at compile time.
   return requestAuthorization({
-    toRead: readTypes(iosMajor(), nutrition) as never,
-    toShare: shareTypes(nutrition) as never,
+    toRead: readTypes(iosMajor(), opts.nutrition) as never,
+    toShare: shareTypes(opts) as never,
   });
 }
 
@@ -259,6 +274,33 @@ export async function workoutMetrics(uuid: string): Promise<HealthMetrics> {
     });
   } finally {
     w.dispose?.();
+  }
+}
+
+/**
+ * Write one weigh-in; null values weren't measured. Samples carry a sync
+ * identifier and a rising version, so saving it again replaces, never adds.
+ */
+export async function saveBodyMeasurements(m: {
+  key: string;
+  at: Date;
+  weightKg: number | null;
+  bodyFatPct: number | null;
+  leanMassKg: number | null;
+}): Promise<void> {
+  const samples = [
+    { id: SCALE_SHARE[0], unit: "kg", value: m.weightKg, part: "weight" },
+    // HealthKit percentages are fractions: 26% is 0.26.
+    { id: SCALE_SHARE[1], unit: "%", value: m.bodyFatPct == null ? null : m.bodyFatPct / 100, part: "fat" },
+    { id: SCALE_SHARE[2], unit: "kg", value: m.leanMassKg, part: "lean" },
+  ];
+  for (const s of samples) {
+    if (s.value == null) continue;
+    const saved = await saveQuantitySample(s.id, s.unit as never, s.value, m.at, m.at, {
+      HKMetadataKeySyncIdentifier: `cadence.scale.${m.key}.${s.part}`,
+      HKMetadataKeySyncVersion: Date.now(),
+    } as never);
+    if (!saved) throw new Error(`Apple Health didn't save the ${s.part}`);
   }
 }
 

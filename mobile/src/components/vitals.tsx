@@ -60,13 +60,20 @@ function NumberField({
 
 export function VitalsForm({ date, existing, unit }: { date: string; existing: HealthEntry | null; unit: WeightUnit }) {
   const save = useSaveVitals();
-  const [initial] = useState(() => ({
+  const [initial, setInitial] = useState(() => ({
     weight: existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "",
     systolic: existing?.systolic?.toString() ?? "",
     diastolic: existing?.diastolic?.toString() ?? "",
     pulse: existing?.pulse?.toString() ?? "",
   }));
   const [weight, setWeight] = useState(existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "");
+  // A weigh-in can arrive while the form is open (ASC-230): show it, unless
+  // the user has typed a weight.
+  const synced = existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "";
+  if (synced !== initial.weight && weight === initial.weight) {
+    setInitial({ ...initial, weight: synced });
+    setWeight(synced);
+  }
   const [systolic, setSystolic] = useState(existing?.systolic?.toString() ?? "");
   const [diastolic, setDiastolic] = useState(existing?.diastolic?.toString() ?? "");
   const [pulse, setPulse] = useState(existing?.pulse?.toString() ?? "");
