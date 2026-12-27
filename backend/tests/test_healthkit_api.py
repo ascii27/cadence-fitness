@@ -31,6 +31,20 @@ def test_import_creates_entries_marked_healthkit(auth_client):
     assert e["field_sources"]["sleep_minutes"] == "healthkit"
 
 
+def test_import_brings_the_pulse_measured_with_blood_pressure(auth_client):
+    _imp(auth_client, {"entry_date": D, "systolic": 120, "diastolic": 80, "pulse": 72})
+    e = auth_client.get(f"/api/vitals/{D}").json()
+    assert e["pulse"] == 72
+    assert e["field_sources"]["pulse"] == "healthkit"
+    assert e["source"] == "healthkit"
+    # Out of range is ignored; a typed pulse wins.
+    _imp(auth_client, {"entry_date": D, "pulse": 250})
+    assert auth_client.get(f"/api/vitals/{D}").json()["pulse"] == 72
+    auth_client.put(f"/api/vitals/{D}", json={"pulse": 65})
+    _imp(auth_client, {"entry_date": D, "pulse": 80})
+    assert auth_client.get(f"/api/vitals/{D}").json()["pulse"] == 65
+
+
 def test_manual_wins_over_healthkit(auth_client):
     auth_client.put(f"/api/vitals/{D}", json={"weight_kg": 79.0, "sleep_quality": 4})
     r = _imp(auth_client, {"entry_date": D, "weight_kg": 81.0, "sleep_minutes": 400})

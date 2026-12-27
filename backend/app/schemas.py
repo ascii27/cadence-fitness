@@ -359,6 +359,7 @@ class VitalsImportItem(BaseModel):
     weight_kg: Optional[float] = None
     systolic: Optional[int] = None
     diastolic: Optional[int] = None
+    pulse: Optional[int] = None
     sleep_minutes: Optional[int] = None
 
 

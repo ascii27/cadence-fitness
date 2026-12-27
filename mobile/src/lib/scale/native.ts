@@ -1,39 +1,32 @@
 /**
- * Thin wrapper over react-native-ble-manager. Loaded on first use, so an
- * account without a scale never starts Bluetooth or sees its permission prompt.
+ * The scale's side of react-native-ble-manager (see ../ble.ts).
  */
+import { sameUuid, startBle, type BleManager } from "../ble";
 import type { BleEvents, ScaleBle } from "./session";
 import { BATTERY_CHAR, BATTERY_SERVICE, QARDIO_SERVICE, RESULT_CHAR, STATE_CHAR } from "./protocol";
 
-type Manager = (typeof import("react-native-ble-manager"))["default"];
-
-let manager: Manager | null = null;
+let manager: BleManager | null = null;
 let events: BleEvents | null = null;
 
-function ble(): Manager {
+function ble(): BleManager {
   if (!manager) throw new Error("Bluetooth hasn't started");
   return manager;
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 export const scaleBle: ScaleBle = {
   async init(next) {
     events = next;
+    const m = await startBle();
     if (!manager) {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const m = (require("react-native-ble-manager") as { default: Manager }).default;
-      // Quiet logs: payloads are health data. One discovery pass is enough for this scale.
-      await m.start({ showAlert: false, logLevel: "none", discoverIncludedServices: false });
+      manager = m;
       m.onDidUpdateState((e) => events?.onRadio(e.state));
       m.onDiscoverPeripheral((p) => events?.onDiscover({ id: p.id, name: p.name ?? p.advertising?.localName }));
       m.onDisconnectPeripheral((e) => events?.onDisconnect(e.peripheral));
       m.onDidUpdateValueForCharacteristic((e) => {
-        if (same(e.characteristic, STATE_CHAR) && e.value.length) events?.onScaleState(e.peripheral, e.value[0]);
+        if (sameUuid(e.characteristic, STATE_CHAR) && e.value.length) events?.onScaleState(e.peripheral, e.value[0]);
       });
-      manager = m;
     }
-    return manager.checkState();
+    return m.checkState();
   },
   // No service filter: the scale doesn't advertise its service.
   scan: () => ble().scan({ serviceUUIDs: [], allowDuplicates: true }),
@@ -42,7 +35,7 @@ export const scaleBle: ScaleBle = {
   disconnect: (id) => ble().disconnect(id),
   async open(id) {
     const info = await ble().retrieveServices(id);
-    if (!info.characteristics?.some((c) => same(c.characteristic, STATE_CHAR))) return false;
+    if (!info.characteristics?.some((c) => sameUuid(c.characteristic, STATE_CHAR))) return false;
     await ble().startNotification(id, QARDIO_SERVICE, STATE_CHAR);
     return true;
   },

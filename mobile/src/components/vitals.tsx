@@ -60,23 +60,24 @@ function NumberField({
 
 export function VitalsForm({ date, existing, unit }: { date: string; existing: HealthEntry | null; unit: WeightUnit }) {
   const save = useSaveVitals();
-  const [initial, setInitial] = useState(() => ({
+  const stored = {
     weight: existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "",
     systolic: existing?.systolic?.toString() ?? "",
     diastolic: existing?.diastolic?.toString() ?? "",
     pulse: existing?.pulse?.toString() ?? "",
-  }));
-  const [weight, setWeight] = useState(existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "");
-  // A weigh-in can arrive while the form is open (ASC-230): show it, unless
-  // the user has typed a weight.
-  const synced = existing?.weight_kg != null ? String(kgToDisplay(existing.weight_kg, unit)) : "";
-  if (synced !== initial.weight && weight === initial.weight) {
-    setInitial({ ...initial, weight: synced });
-    setWeight(synced);
+  };
+  const [initial, setInitial] = useState(stored);
+  const [typed, setTyped] = useState(stored);
+  // A weigh-in (ASC-230) or cuff reading (ASC-231) can arrive while the form is
+  // open: show it, except in a field the user has changed.
+  const arrived = (Object.keys(stored) as (keyof typeof stored)[]).filter((k) => stored[k] !== initial[k] && typed[k] === initial[k]);
+  if (arrived.length) {
+    const news = Object.fromEntries(arrived.map((k) => [k, stored[k]]));
+    setInitial({ ...initial, ...news });
+    setTyped({ ...typed, ...news });
   }
-  const [systolic, setSystolic] = useState(existing?.systolic?.toString() ?? "");
-  const [diastolic, setDiastolic] = useState(existing?.diastolic?.toString() ?? "");
-  const [pulse, setPulse] = useState(existing?.pulse?.toString() ?? "");
+  const { weight, systolic, diastolic, pulse } = typed;
+  const edit = (k: keyof typeof stored) => (v: string) => setTyped((t) => ({ ...t, [k]: v }));
   const seeded = existing?.sleep_minutes ?? null;
   const snap15 = (m: number) => Math.min(45, Math.round(m / 15) * 15);
   const [sleepH, setSleepH] = useState(seeded != null ? Math.floor(seeded / 60) : 0);
@@ -109,7 +110,7 @@ export function VitalsForm({ date, existing, unit }: { date: string; existing: H
   return (
     <View className="gap-4">
       <Card>
-        <NumberField label="Weight" value={weight} onChange={setWeight} suffix={unit} decimal badge={<FromHealth entry={existing} field="weight_kg" />} />
+        <NumberField label="Weight" value={weight} onChange={edit("weight")} suffix={unit} decimal badge={<FromHealth entry={existing} field="weight_kg" />} />
       </Card>
       <Card className="gap-4">
         <View className="flex-row items-center justify-between">
@@ -117,10 +118,10 @@ export function VitalsForm({ date, existing, unit }: { date: string; existing: H
           <FromHealth entry={existing} field="systolic" />
         </View>
         <View className="flex-row gap-3">
-          <NumberField label="Systolic" value={systolic} onChange={setSystolic} suffix="mmHg" />
-          <NumberField label="Diastolic" value={diastolic} onChange={setDiastolic} suffix="mmHg" />
+          <NumberField label="Systolic" value={systolic} onChange={edit("systolic")} suffix="mmHg" />
+          <NumberField label="Diastolic" value={diastolic} onChange={edit("diastolic")} suffix="mmHg" />
         </View>
-        <NumberField label="Pulse" value={pulse} onChange={setPulse} suffix="bpm" />
+        <NumberField label="Pulse" value={pulse} onChange={edit("pulse")} suffix="bpm" />
       </Card>
       <Card className="gap-5">
         <View className="flex-row items-center justify-between">

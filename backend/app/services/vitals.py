@@ -31,6 +31,7 @@ IMPORT_BOUNDS = {
     "weight_kg": (20, 400),
     "systolic": (60, 260),
     "diastolic": (40, 160),
+    "pulse": (30, 220),
     "sleep_minutes": (0, 1440),
 }
 

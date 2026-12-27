@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { CuffCard } from "@/components/cuff";
 import { FoodDaySection } from "@/components/food";
 import { HealthReadings } from "@/components/healthReadings";
 import { ScalePrompt } from "@/components/scale";
 import { Choice, Eyebrow, H1, Screen, Skeleton } from "@/components/ui";
 import { RecentVitals, VitalsForm } from "@/components/vitals";
 import { useAuth } from "@/lib/auth";
+import { useCuffStatus } from "@/lib/cuff/useCuff";
 import { isoAddDays, relativeDayWord, shortDate, todayISO } from "@/lib/format";
 import { useVitals } from "@/lib/queries";
 
@@ -17,6 +19,9 @@ export default function HealthScreen() {
   const [date, setDate] = useState(today);
   const [section, setSection] = useState<"vitals" | "food">("vitals");
   const day = useVitals(date);
+  const cuff = useCuffStatus();
+  // Readings are always for now, but Stop and an unsaved result stay in reach.
+  const showCuff = (section === "vitals" && date === today) || cuff.phase !== "idle" || !!cuff.result;
   const arrow = "h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2";
 
   return (
@@ -51,6 +56,7 @@ export default function HealthScreen() {
       </View>
 
       <ScalePrompt unit={unit} />
+      {showCuff && <CuffCard />}
 
       {section === "food" ? (
         <FoodDaySection date={date} />

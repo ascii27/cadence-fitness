@@ -14,6 +14,7 @@ import { disableBackgroundSync } from "./healthkit/background";
 import { clearHealthState } from "./healthkit/sync";
 import * as queue from "./offlineQueue";
 import { loadToken, onTokenChange, setToken } from "./session";
+import { forgetCuff } from "./cuff";
 import { forgetScale } from "./scale";
 import type { AuthStatus } from "./gate";
 import type { AuthResult, User } from "./types";
@@ -54,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const wipeLocal = useCallback(async () => {
     qc.clear();
-    await Promise.all([queue.clear(), clearHealthState(), disableBackgroundSync(), forgetScale()]);
+    await Promise.all([queue.clear(), clearHealthState(), disableBackgroundSync(), forgetScale(), forgetCuff()]);
   }, [qc]);
 
   // Boot: restore the token and fetch the user (cached user survives offline boot).
