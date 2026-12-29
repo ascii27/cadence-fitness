@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { CuffCard } from "@/components/cuff";
@@ -41,6 +42,7 @@ async function takeReading() {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   jest.spyOn(Date, "now").mockImplementation(() => clock);
   await cuffSession.stop();
   cuffSession.clear();
@@ -98,6 +100,33 @@ it("shows Stop while measuring", async () => {
   expect(screen.getByText("150")).toBeTruthy();
   await fireEvent.press(screen.getByText("Stop"));
   expect(cuffBle.stopCuff).toHaveBeenCalledWith("C1");
+});
+
+it("takes three, shows the average and what's behind it, and saves once", async () => {
+  await render(<CuffCard />);
+  await fireEvent.press(screen.getByText("3 readings"));
+  await takeReading();
+  expect(screen.getByText("Reading 1 of 3 done: 120/80")).toBeTruthy();
+  expect(screen.getByText(/Next one in 60 s/)).toBeTruthy();
+  await fireEvent.press(screen.getByText("Stop"));
+  await act(async () => undefined);
+  expect(screen.getByText(/1 of 3 readings/)).toBeTruthy();
+  expect(screen.getByText("Take the other 2")).toBeTruthy();
+  await fireEvent.press(screen.getByText("Save"));
+  await act(async () => undefined);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("remembers how many readings you take", async () => {
+  await AsyncStorage.clear();
+  const first = await render(<CuffCard />);
+  await act(async () => undefined);
+  expect(screen.getByRole("button", { name: "1 reading" })).toBeSelected();
+  await fireEvent.press(screen.getByText("3 readings"));
+  await first.unmount();
+  await render(<CuffCard />);
+  await act(async () => undefined);
+  expect(screen.getByRole("button", { name: "3 readings" })).toBeSelected();
 });
 
 describe("vitals form", () => {

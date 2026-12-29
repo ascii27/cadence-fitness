@@ -170,3 +170,134 @@ it("ignores a second tap and clears a result on request", async () => {
   t.session.clear();
   expect(t.session.status()).toMatchObject({ result: null, raw: null });
 });
+
+describe("three readings", () => {
+  const SECOND = [0x14, 126, 0, 84, 0, 98, 0, 75, 0, 0, 0];
+  const THIRD = [0x14, 115, 0, 77, 0, 90, 0, 70, 0, 0, 0];
+
+  const start = async (t: ReturnType<typeof setup>) => {
+    await t.session.measure(3);
+    await t.found();
+    await jest.advanceTimersByTimeAsync(10_000);
+  };
+  /** Sit out the rest, then let the next reading run for a while. */
+  const rest = () => jest.advanceTimersByTimeAsync(70_000);
+
+  it("rests a minute between readings on one connection, then averages them", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    expect(t.session.status()).toMatchObject({ phase: "resting", result: null, restUntil: Date.now() + 60_000 });
+    expect(t.session.status().readings).toHaveLength(1);
+    await t.packet(FINAL); // the cuff repeating itself isn't a second reading
+    expect(t.session.status().readings).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(59_000);
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(11_000);
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(2);
+    await t.packet(SECOND);
+    await rest();
+    await t.packet(THIRD);
+    expect(t.session.status()).toMatchObject({ phase: "idle", error: null, result: { systolic: 120, diastolic: 80, pulse: 72 } });
+    expect(t.session.status().readings.map((r) => r.systolic)).toEqual([120, 126, 115]);
+    expect(t.ble.connect).toHaveBeenCalledTimes(1);
+    expect(t.ble.stopCuff).not.toHaveBeenCalled();
+    expect(t.ble.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("Stop during the rest starts nothing more and keeps what's done", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await t.session.stop();
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(1);
+    expect(t.ble.disconnect).toHaveBeenCalled();
+    expect(t.session.status()).toMatchObject({ phase: "idle", restUntil: null, result: { systolic: 120 } });
+  });
+
+  it("Stop during a later reading deflates the cuff and keeps the earlier one", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await rest();
+    await t.session.stop();
+    expect(t.ble.stopCuff).toHaveBeenCalledTimes(1);
+    expect(t.session.status()).toMatchObject({ phase: "idle", result: { systolic: 120 } });
+  });
+
+  it("carries on past one failure, averages the good ones, and can redo it", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await rest();
+    await t.packet(FAILED);
+    expect(t.ble.stopCuff).toHaveBeenCalledTimes(1);
+    expect(t.session.status()).toMatchObject({ phase: "resting", error: expect.stringMatching(/won't count/) });
+    await rest();
+    expect(t.session.status()).toMatchObject({ phase: "measuring", error: null });
+    await t.packet(SECOND);
+    expect(t.session.status()).toMatchObject({ phase: "idle", total: 3, result: { systolic: 123, diastolic: 82 } });
+
+    await t.session.resume();
+    await t.found();
+    expect(t.session.status()).toMatchObject({ phase: "resting" }); // still too soon after the last one
+    await rest();
+    await t.packet(THIRD);
+    expect(t.session.status().readings).toHaveLength(3);
+    expect(t.session.status()).toMatchObject({ phase: "idle", result: { systolic: 120, diastolic: 80 } });
+  });
+
+  it("stops at once if the first reading fails", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FAILED);
+    expect(t.session.status()).toMatchObject({ phase: "idle", result: null, error: expect.stringMatching(/batteries/) });
+  });
+
+  it("keeps the earlier readings when a redo can't find the cuff", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await t.session.stop();
+    await t.session.resume();
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(t.session.status()).toMatchObject({ phase: "idle", error: expect.stringMatching(/Couldn't find/), result: { systolic: 120 } });
+  });
+
+  it("reconnects if the cuff drops off while resting", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await t.emit((e) => e.onDisconnect("C1"));
+    expect(t.session.status().phase).toBe("resting");
+    expect(t.ble.connect).toHaveBeenCalledTimes(2);
+    await rest();
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what's done if the cuff never comes back", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    t.ble.connect.mockImplementation(() => new Promise(() => undefined));
+    await t.emit((e) => e.onDisconnect("C1"));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(t.session.status().phase).toBe("connecting");
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(1);
+    expect(t.session.status()).toMatchObject({ phase: "idle", error: expect.stringMatching(/Couldn't connect/), result: { systolic: 120 } });
+  });
+
+  it("ends the set if a failed reading won't deflate", async () => {
+    const t = setup();
+    await start(t);
+    await t.packet(FINAL);
+    await rest();
+    t.ble.stopCuff.mockRejectedValue(new Error("gone"));
+    await t.packet(FAILED);
+    await rest();
+    expect(t.ble.startCuff).toHaveBeenCalledTimes(2);
+    expect(t.session.status()).toMatchObject({ phase: "idle", error: expect.stringMatching(/take the cuff off/i), result: { systolic: 120 } });
+  });
+});

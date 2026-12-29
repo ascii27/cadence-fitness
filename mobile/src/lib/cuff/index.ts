@@ -33,7 +33,7 @@ async function syncAfterSave(): Promise<void> {
   }
 }
 
-/** Save the finished reading to Apple Health, then sync it. It's kept if Health refuses. */
+/** Save the finished reading, or the average of a set, to Apple Health, then sync it. It's kept if Health refuses. */
 export async function saveCuffReading(): Promise<{ pulseSaved: boolean } | null> {
   const { result } = cuffSession.status();
   if (!result) return null;
