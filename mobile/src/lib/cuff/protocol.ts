@@ -36,6 +36,23 @@ const FLAG_STATUS = 0x10;
 // The backend's limits: anything we accept here must also reach Cadence.
 const within = (n: number | null, min: number, max: number): n is number => n != null && n >= min && n <= max;
 
+/** One reading standing for several: rounded means, dated by the last. Null for none. */
+export function averageReadings(readings: readonly CuffReading[]): CuffReading | null {
+  const last = readings.at(-1);
+  if (!last) return null;
+  const mean = (ns: number[]) => Math.round(ns.reduce((a, b) => a + b, 0) / ns.length);
+  const pulses = readings.flatMap((r) => (r.pulse == null ? [] : [r.pulse]));
+  return {
+    key: last.key,
+    at: last.at,
+    systolic: mean(readings.map((r) => r.systolic)),
+    diastolic: mean(readings.map((r) => r.diastolic)),
+    pulse: pulses.length ? mean(pulses) : null,
+    moved: readings.some((r) => r.moved),
+    irregular: readings.some((r) => r.irregular),
+  };
+}
+
 export function isQardioArm(name: string | null | undefined): boolean {
   return !!name && name.toLowerCase().includes("qardioarm");
 }

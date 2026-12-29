@@ -1,4 +1,4 @@
-import { isQardioArm, parsePacket } from "@/lib/cuff/protocol";
+import { averageReadings, isQardioArm, parsePacket } from "@/lib/cuff/protocol";
 
 const AT = 1_800_000_000_000;
 // flags, systolic, diastolic, mean (each little-endian), then optional fields
@@ -59,4 +59,13 @@ it("recognises only the cuff", () => {
   expect(isQardioArm("QardioARM")).toBe(true);
   expect(isQardioArm("QardioBase2")).toBe(false);
   expect(isQardioArm(null)).toBe(false);
+});
+
+it("averages readings, using the pulses it has and passing on any warning", () => {
+  const r = { key: "1", systolic: 120, diastolic: 80, pulse: 70, moved: false, irregular: false, at: 1 };
+  expect(averageReadings([])).toBeNull();
+  expect(averageReadings([r])).toEqual(r);
+  expect(averageReadings([r, { ...r, key: "2", at: 2, systolic: 125, diastolic: 83, pulse: null, irregular: true }, { ...r, key: "3", at: 3, pulse: 75 }])).toEqual({
+    key: "3", at: 3, systolic: 122, diastolic: 81, pulse: 73, moved: false, irregular: true,
+  });
 });
